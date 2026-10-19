@@ -154,6 +154,58 @@ func TestDataUnknownSession(t *testing.T) {
 	}
 }
 
+func TestPasswordProtectedSession(t *testing.T) {
+	reg := session.NewRegistry()
+	if _, err := reg.Register("locked", "http://localhost:3000", "s3cret", time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	plane := New(reg, nil)
+	mux := http.NewServeMux()
+	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	newReq := func(user, pass string) *http.Request {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+		req.Host = "locked.xport.sh"
+		if pass != "" || user != "" {
+			req.SetBasicAuth(user, pass)
+		}
+		return req
+	}
+
+	resp, err := http.DefaultClient.Do(newReq("", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no credentials: status = %d, want 401", resp.StatusCode)
+	}
+
+	resp, err = http.DefaultClient.Do(newReq("x", "wrong"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("wrong password: status = %d, want 401", resp.StatusCode)
+	}
+
+	// Correct password passes the auth gate; with no data connection the
+	// request then waits for acquireTimeout, so use a short client timeout
+	// and accept "still waiting" (error) as proof auth passed.
+	client := &http.Client{Timeout: 300 * time.Millisecond}
+	resp, err = client.Do(newReq("any-user", "s3cret"))
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusUnauthorized {
+			t.Errorf("correct password got 401")
+		}
+	}
+}
+
 func TestHostLabel(t *testing.T) {
 	tests := map[string]string{
 		"demo.xport.sh":      "demo",

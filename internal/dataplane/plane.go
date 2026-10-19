@@ -7,6 +7,7 @@ package dataplane
 import (
 	"bufio"
 	"context"
+	"crypto/subtle"
 	"io"
 	"log/slog"
 	"net/http"
@@ -79,6 +80,11 @@ func (p *Plane) PublicHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if !passwordOK(sess, r) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="xport"`)
+		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
 
 	conn, err := sess.AcquireData(r.Context(), acquireTimeout)
 	if err != nil {
@@ -135,6 +141,17 @@ func writeRequest(conn session.DataConn, r *http.Request) error {
 		return err
 	}
 	return bw.Flush()
+}
+
+// passwordOK checks the session password (HTTP Basic auth) when one was
+// set at registration.
+func passwordOK(sess *session.Session, r *http.Request) bool {
+	if sess.Password == "" {
+		return true
+	}
+	user, pass, ok := r.BasicAuth()
+	_ = user // the username is ignored; the password is the shared secret
+	return ok && subtle.ConstantTimeCompare([]byte(pass), []byte(sess.Password)) == 1
 }
 
 func copyHeader(dst, src http.Header) {

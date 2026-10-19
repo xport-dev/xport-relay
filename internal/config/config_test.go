@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaultsWhenNoFile(t *testing.T) {
@@ -24,6 +25,9 @@ func TestLoadDefaultsWhenNoFile(t *testing.T) {
 	}
 	if cfg.Logging.Level != "info" {
 		t.Errorf("Logging.Level = %q", cfg.Logging.Level)
+	}
+	if cfg.Limits.SessionTTL != 24*time.Hour {
+		t.Errorf("Limits.SessionTTL = %v, want 24h", cfg.Limits.SessionTTL)
 	}
 }
 

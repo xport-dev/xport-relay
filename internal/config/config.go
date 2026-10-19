@@ -72,7 +72,7 @@ func Default() *Config {
 		Auth:    AuthConfig{},
 		Logging: LoggingConfig{Level: "info"},
 		Limits: LimitsConfig{
-			SessionTTL:      time.Hour,
+			SessionTTL:      24 * time.Hour,
 			CleanupInterval: time.Minute,
 		},
 	}
