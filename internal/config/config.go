@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/viper"
 )
@@ -20,12 +21,16 @@ type Config struct {
 	TLS     TLSConfig     `mapstructure:"tls"`
 	Auth    AuthConfig    `mapstructure:"auth"`
 	Logging LoggingConfig `mapstructure:"logging"`
+	Limits  LimitsConfig  `mapstructure:"limits"`
 }
 
 // ServerConfig controls the HTTP listener.
 type ServerConfig struct {
 	Host string `mapstructure:"host"`
 	Port int    `mapstructure:"port"`
+	// PublicBase is the URL template clients are advertised, e.g.
+	// "https://{name}.xport.sh". {name} is replaced by the session name.
+	PublicBase string `mapstructure:"public_base"`
 }
 
 // TLSConfig controls TLS termination. Empty cert/key means plain HTTP,
@@ -47,16 +52,29 @@ type LoggingConfig struct {
 	Level string `mapstructure:"level"`
 }
 
+// LimitsConfig controls session lifetimes and housekeeping.
+type LimitsConfig struct {
+	// SessionTTL is the default lifetime of a tunnel session.
+	SessionTTL time.Duration `mapstructure:"session_ttl"`
+	// CleanupInterval is how often expired sessions are reaped.
+	CleanupInterval time.Duration `mapstructure:"cleanup_interval"`
+}
+
 // Default returns the built-in configuration.
 func Default() *Config {
 	return &Config{
 		Server: ServerConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			Host:       "0.0.0.0",
+			Port:       8080,
+			PublicBase: "https://{name}.xport.sh",
 		},
 		TLS:     TLSConfig{},
 		Auth:    AuthConfig{},
 		Logging: LoggingConfig{Level: "info"},
+		Limits: LimitsConfig{
+			SessionTTL:      time.Hour,
+			CleanupInterval: time.Minute,
+		},
 	}
 }
 
@@ -103,10 +121,13 @@ func viperFor() *viper.Viper {
 	d := Default()
 	v.SetDefault("server.host", d.Server.Host)
 	v.SetDefault("server.port", d.Server.Port)
+	v.SetDefault("server.public_base", d.Server.PublicBase)
 	v.SetDefault("tls.cert_file", d.TLS.CertFile)
 	v.SetDefault("tls.key_file", d.TLS.KeyFile)
 	v.SetDefault("auth.token", d.Auth.Token)
 	v.SetDefault("logging.level", d.Logging.Level)
+	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
+	v.SetDefault("limits.cleanup_interval", d.Limits.CleanupInterval)
 	return v
 }
 

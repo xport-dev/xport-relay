@@ -5,6 +5,8 @@ server:
   # Address the relay listens on.
   host: 0.0.0.0
   port: 8080
+  # URL template advertised to clients, {name} is the session name.
+  public_base: "https://{name}.xport.sh"
 
 tls:
   # Certificate and key for TLS termination. Leave empty for plain HTTP
@@ -20,3 +22,9 @@ auth:
 logging:
   # Log level: debug, info, warn, error.
   level: info
+
+limits:
+  # Default lifetime of a tunnel session.
+  session_ttl: 60m
+  # How often expired sessions are reaped.
+  cleanup_interval: 1m

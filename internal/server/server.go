@@ -13,14 +13,17 @@ import (
 
 	"xport.dev/relay/internal/auth"
 	"xport.dev/relay/internal/config"
+	"xport.dev/relay/internal/control"
+	"xport.dev/relay/internal/session"
 )
 
 // Server wraps the relay's HTTP listener.
 type Server struct {
-	cfg *config.Config
-	log *slog.Logger
-	srv *http.Server
-	ln  net.Listener
+	cfg      *config.Config
+	log      *slog.Logger
+	srv      *http.Server
+	ln       net.Listener
+	registry *session.Registry
 }
 
 // New builds a Server from configuration. It does not start listening.
@@ -28,21 +31,30 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
 	}
+	registry := session.NewRegistry()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 
 	// Everything outside /healthz requires the client token.
 	api := http.NewServeMux()
+	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Server.PublicBase, log))
 	mux.Handle("/", auth.Middleware(cfg.Auth.Token, api))
 
 	return &Server{
-		cfg: cfg,
-		log: log,
+		cfg:      cfg,
+		log:      log,
+		registry: registry,
 		srv: &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 10 * time.Second,
 		},
 	}
+}
+
+// Registry exposes the session registry for tests and future data-plane
+// handlers.
+func (s *Server) Registry() *session.Registry {
+	return s.registry
 }
 
 // Addr returns the address the server is listening on once started.
@@ -64,6 +76,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 	s.ln = ln
 	s.log.Info("relay listening", "addr", ln.Addr().String(), "tls", s.cfg.TLS.CertFile != "")
+
+	stopCleanup := s.startCleanup(ctx)
+	defer stopCleanup()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -89,6 +104,33 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.log.Info("relay shutting down")
 	return s.srv.Shutdown(ctx)
+}
+
+// startCleanup periodically reaps expired sessions until the context
+// ends; the returned func stops the loop.
+func (s *Server) startCleanup(ctx context.Context) func() {
+	interval := s.cfg.Limits.CleanupInterval
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	done := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+				for _, name := range s.registry.Cleanup() {
+					s.log.Info("session expired", "name", name)
+				}
+			}
+		}
+	}()
+	return func() { close(done) }
 }
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {

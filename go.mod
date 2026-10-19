@@ -2,7 +2,10 @@ module xport.dev/relay
 
 go 1.27
 
-require github.com/spf13/viper v1.21.0
+require (
+	github.com/coder/websocket v1.8.15
+	github.com/spf13/viper v1.21.0
+)
 
 require (
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
