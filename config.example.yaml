@@ -1,0 +1,22 @@
+# Xport Relay — source available under the Business Source License 1.1
+# Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary
+
+server:
+  # Address the relay listens on.
+  host: 0.0.0.0
+  port: 8080
+
+tls:
+  # Certificate and key for TLS termination. Leave empty for plain HTTP
+  # (development, or behind a TLS-terminating reverse proxy).
+  cert_file: ""
+  key_file: ""
+
+auth:
+  # Bearer token clients must present. Leave empty to disable
+  # authentication (development only).
+  token: ""
+
+logging:
+  # Log level: debug, info, warn, error.
+  level: info
