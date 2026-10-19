@@ -1,4 +1,0 @@
-time=2026-10-19T12:23:05.671+02:00 level=INFO msg="relay listening" addr=127.0.0.1:18080 tls=false
-time=2026-10-19T12:23:06.632+02:00 level=INFO msg="session registered" name=ht20d expires_at=2026-10-19T13:23:06.632+02:00
-time=2026-10-19T12:23:08.430+02:00 level=INFO msg="session ended" name=ht20d
-time=2026-10-19T12:23:08.447+02:00 level=INFO msg="relay shutting down"
