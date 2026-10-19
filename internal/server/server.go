@@ -14,6 +14,7 @@ import (
 	"xport.dev/relay/internal/auth"
 	"xport.dev/relay/internal/config"
 	"xport.dev/relay/internal/control"
+	"xport.dev/relay/internal/dataplane"
 	"xport.dev/relay/internal/session"
 )
 
@@ -32,13 +33,19 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		log = slog.Default()
 	}
 	registry := session.NewRegistry()
+	plane := dataplane.New(registry, log)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 
-	// Everything outside /healthz requires the client token.
+	// Client-facing API: control and data channels (authenticated).
 	api := http.NewServeMux()
 	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Server.PublicBase, log))
-	mux.Handle("/", auth.Middleware(cfg.Auth.Token, api))
+	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	mux.Handle("/v1/", auth.Middleware(cfg.Auth.Token, api))
+
+	// Everything else is public tunneled traffic.
+	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
 
 	return &Server{
 		cfg:      cfg,

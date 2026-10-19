@@ -1,0 +1,172 @@
+package dataplane
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"xport.dev/relay/internal/session"
+	"xport.dev/relay/internal/wsio"
+)
+
+// newPlaneServer builds a Plane on a real registry with one registered
+// session, served by httptest.
+func newPlaneServer(t *testing.T, name string) (*httptest.Server, *session.Registry) {
+	t.Helper()
+	reg := session.NewRegistry()
+	if _, err := reg.Register(name, "http://localhost:3000", "", time.Hour, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	plane := New(reg, nil)
+	mux := http.NewServeMux()
+	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, reg
+}
+
+// fakeClient stands in for the xport CLI on the data channel: it keeps
+// reconnecting and answers every tunneled request with a canned
+// response, one request per connection.
+func fakeClient(t *testing.T, srv *httptest.Server, name string) {
+	t.Helper()
+	go func() {
+		for t.Context().Err() == nil {
+			url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
+			header := http.Header{"X-Session-Name": {name}}
+			conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
+			if err != nil {
+				return
+			}
+			answerOne(t, conn)
+		}
+	}()
+}
+
+func answerOne(t *testing.T, conn *websocket.Conn) {
+	stream := wsio.NewStream(t.Context(), conn)
+	// Protocol: the relay sends the request first, we answer — same
+	// order as the real xport client.
+	req, err := http.ReadRequest(bufio.NewReader(stream))
+	if err != nil {
+		conn.Close(websocket.StatusAbnormalClosure, "read failed")
+		return
+	}
+	defer req.Body.Close()
+
+	body := "hello through the tunnel (path=" + req.URL.Path + ")"
+	_, _ = fmt.Fprintf(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s",
+		len(body), body)
+	conn.Close(websocket.StatusNormalClosure, "one-shot done")
+}
+
+func publicGet(t *testing.T, srv *httptest.Server, host, path string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	req.Host = host
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func TestTunnelRoundTrip(t *testing.T) {
+	srv, _ := newPlaneServer(t, "demo")
+	fakeClient(t, srv, "demo")
+
+	// Retry briefly: the first attempt may race the fake client queueing
+	// its data connection.
+	var resp *http.Response
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/hello", nil)
+		req.Host = "demo.xport.sh"
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.StatusCode != http.StatusBadGateway {
+			resp = r
+			break
+		}
+		r.Body.Close()
+		time.Sleep(50 * time.Millisecond)
+	}
+	if resp == nil {
+		t.Fatal("tunnel never answered (persistent 502)")
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(got), "path=/hello") {
+		t.Errorf("body = %q, want it to contain the tunneled path", got)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/plain" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+}
+
+func TestUnknownSession404(t *testing.T) {
+	srv, _ := newPlaneServer(t, "demo")
+	resp := publicGet(t, srv, "nope.xport.sh", "/")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestDataMissingSessionName(t *testing.T) {
+	srv, _ := newPlaneServer(t, "demo")
+	url := srv.URL + "/v1/data"
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestDataUnknownSession(t *testing.T) {
+	srv, _ := newPlaneServer(t, "demo")
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/data", nil)
+	req.Header.Set("X-Session-Name", "ghost")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestHostLabel(t *testing.T) {
+	tests := map[string]string{
+		"demo.xport.sh":      "demo",
+		"k7fz2.xport.sh:443": "k7fz2",
+		"DEMO.XPORT.SH":      "demo",
+		"localhost:8080":     "localhost",
+		"[::1]:8080":         "[::1]",
+		"onlylabel":          "onlylabel",
+		"a.b.c.d":            "a",
+	}
+	for in, want := range tests {
+		if got := hostLabel(in); got != want {
+			t.Errorf("hostLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

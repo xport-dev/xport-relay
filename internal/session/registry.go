@@ -24,6 +24,8 @@ type Session struct {
 	Password  string
 	CreatedAt time.Time
 	ExpiresAt time.Time
+
+	pending chan DataConn
 }
 
 // Registry stores sessions by name.
@@ -66,6 +68,7 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
 	}
+	s.initPending()
 	r.sessions[name] = s
 	return s, nil
 }
@@ -80,6 +83,7 @@ func (r *Registry) Lookup(name string) (*Session, bool) {
 		return nil, false
 	}
 	if time.Now().After(s.ExpiresAt) {
+		s.DropAllData()
 		delete(r.sessions, name)
 		return nil, false
 	}
@@ -90,9 +94,11 @@ func (r *Registry) Lookup(name string) (*Session, bool) {
 func (r *Registry) Unregister(name string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.sessions[name]; !ok {
+	s, ok := r.sessions[name]
+	if !ok {
 		return false
 	}
+	s.DropAllData()
 	delete(r.sessions, name)
 	return true
 }
@@ -105,6 +111,7 @@ func (r *Registry) Cleanup() []string {
 	var removed []string
 	for name, s := range r.sessions {
 		if now.After(s.ExpiresAt) {
+			s.DropAllData()
 			delete(r.sessions, name)
 			removed = append(removed, name)
 		}
