@@ -1,0 +1,55 @@
+# Xport Relay — release build
+# Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
+#
+# Run by .github/workflows/release.yml on tags v*. Local dry run:
+#   goreleaser release --snapshot --clean
+version: 2
+
+project_name: xport-relay
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: xport-relay
+    main: ./cmd/relay
+    binary: xport-relay
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X xport.dev/relay/internal/version.Version={{ .Version }}
+      - -X xport.dev/relay/internal/version.Commit={{ .ShortCommit }}
+      - -X xport.dev/relay/internal/version.Date={{ .CommitDate }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos: [linux]
+    goarch: [amd64, arm64]
+
+# Plain binaries (no archives): xport-relay-linux-<arch>. They are
+# published to the R2 bucket (<tag>/ and /latest/) by the release
+# workflow (scripts/publish-r2.sh).
+archives:
+  - id: xport-relay
+    formats: [binary]
+    name_template: "{{ .ProjectName }}-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+release:
+  # Public downloads come from the R2 bucket; the GitHub release is the
+  # internal record.
+  prerelease: auto
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+      - "^ci:"

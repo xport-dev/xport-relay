@@ -11,6 +11,7 @@ import (
 
 	"xport.dev/relay/internal/config"
 	"xport.dev/relay/internal/server"
+	"xport.dev/relay/internal/version"
 )
 
 func main() {
@@ -21,6 +22,11 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 && (os.Args[1] == "-version" || os.Args[1] == "--version") {
+		fmt.Println(version.String())
+		return nil
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
