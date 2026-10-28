@@ -42,9 +42,17 @@ type TLSConfig struct {
 
 // AuthConfig controls client authentication.
 type AuthConfig struct {
-	// Token is the bearer token clients must present. Empty disables
-	// authentication (development only).
+	// Mode selects the validation strategy: "token" (static bearer token)
+	// or "oauth" (introspection against the account server).
+	Mode string `mapstructure:"mode"`
+	// Token is the bearer token clients must present in token mode. Empty
+	// disables authentication (development only).
 	Token string `mapstructure:"token"`
+	// IntrospectURL is the RFC 7662-style endpoint OAuth tokens are
+	// validated against in oauth mode, e.g. https://xport.dev/oauth/introspect.
+	IntrospectURL string `mapstructure:"introspect_url"`
+	// CacheTTL is how long introspection answers are cached (default 60s).
+	CacheTTL time.Duration `mapstructure:"cache_ttl"`
 }
 
 // LoggingConfig controls log output.
@@ -72,7 +80,7 @@ func Default() *Config {
 			PublicBase: "https://{name}.xport.sh",
 		},
 		TLS:     TLSConfig{},
-		Auth:    AuthConfig{},
+		Auth:    AuthConfig{Mode: "token", CacheTTL: 60 * time.Second},
 		Logging: LoggingConfig{Level: "info"},
 		Limits: LimitsConfig{
 			SessionTTL:      24 * time.Hour,
@@ -129,6 +137,9 @@ func viperFor() *viper.Viper {
 	v.SetDefault("tls.cert_file", d.TLS.CertFile)
 	v.SetDefault("tls.key_file", d.TLS.KeyFile)
 	v.SetDefault("auth.token", d.Auth.Token)
+	v.SetDefault("auth.mode", d.Auth.Mode)
+	v.SetDefault("auth.introspect_url", d.Auth.IntrospectURL)
+	v.SetDefault("auth.cache_ttl", d.Auth.CacheTTL)
 	v.SetDefault("logging.level", d.Logging.Level)
 	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
 	v.SetDefault("limits.max_session_ttl", d.Limits.MaxSessionTTL)

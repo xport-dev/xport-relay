@@ -15,9 +15,17 @@ tls:
   key_file: ""
 
 auth:
-  # Bearer token clients must present. Leave empty to disable
-  # authentication (development only).
+  # Mode: "token" (static bearer token) or "oauth" (validate tokens via
+  # the account server's introspection endpoint — powers `xport login`).
+  mode: "token"
+  # Bearer token clients must present in token mode. Leave empty to
+  # disable authentication (development only).
   token: ""
+  # In oauth mode: RFC 7662-style endpoint the relay POSTs tokens to,
+  # e.g. https://xport.dev/oauth/introspect.
+  introspect_url: ""
+  # How long introspection answers are cached (default 60s).
+  cache_ttl: "60s"
 
 logging:
   # Log level: debug, info, warn, error.

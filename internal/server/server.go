@@ -29,6 +29,26 @@ type Server struct {
 	registry *session.Registry
 }
 
+// validator builds the auth.Validator matching the configured mode.
+func validator(cfg *config.Config, log *slog.Logger) auth.Validator {
+	switch cfg.Auth.Mode {
+	case "oauth":
+		if cfg.Auth.IntrospectURL == "" {
+			log.Warn("auth.mode is oauth but auth.introspect_url is empty: refusing unauthenticated mode, falling back to token mode")
+			break
+		}
+		log.Info("client authentication via OAuth introspection", "url", cfg.Auth.IntrospectURL, "cache_ttl", cfg.Auth.CacheTTL)
+		return auth.NewOAuthValidator(cfg.Auth.IntrospectURL, cfg.Auth.CacheTTL)
+	case "token":
+	default:
+		log.Warn("unknown auth.mode, using token mode", "mode", cfg.Auth.Mode)
+	}
+	if cfg.Auth.Token == "" {
+		log.Warn("auth.token is empty: client-facing endpoints are unauthenticated; set auth.token before exposing this relay")
+	}
+	return &auth.TokenValidator{Token: cfg.Auth.Token}
+}
+
 // New builds a Server from configuration. It does not start listening.
 func New(cfg *config.Config, log *slog.Logger) *Server {
 	if log == nil {
@@ -36,10 +56,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	}
 	registry := session.NewRegistry()
 	plane := dataplane.New(registry, log)
-
-	if cfg.Auth.Token == "" {
-		log.Warn("auth.token is empty: client-facing endpoints are unauthenticated; set auth.token before exposing this relay")
-	}
+	v := validator(cfg, log)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
@@ -48,7 +65,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	api := http.NewServeMux()
 	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
-	mux.Handle("/v1/", auth.Middleware(cfg.Auth.Token, api))
+	mux.Handle("/v1/", auth.Middleware(v, api))
 
 	// Everything else is public tunneled traffic.
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))

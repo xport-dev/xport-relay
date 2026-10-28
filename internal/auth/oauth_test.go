@@ -1,0 +1,165 @@
+package auth
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// introspectServer fakes the account server's introspection endpoint.
+// active decides whether tokens are reported active; it counts calls so
+// tests can assert caching.
+type introspectServer struct {
+	*httptest.Server
+	calls  atomic.Int32
+	active bool
+	body   map[string]any
+}
+
+func newIntrospectServer(t *testing.T, active bool) *introspectServer {
+	t.Helper()
+	is := &introspectServer{active: active}
+	is.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		is.calls.Add(1)
+		if err := r.ParseForm(); err != nil || r.PostForm.Get("token") == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		body := map[string]any{
+			"active":     is.active,
+			"user_id":    7,
+			"name":       "Sascha",
+			"email":      "s@example.com",
+			"plan":       "pro",
+			"scopes":     []string{"vanity"},
+			"fixed_name": "sascha",
+		}
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	t.Cleanup(is.Close)
+	return is
+}
+
+func authRequest(t *testing.T, srv *httptest.Server, token string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestOAuthActiveToken(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "good-token")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", resp.StatusCode)
+	}
+	if got := is.calls.Load(); got != 1 {
+		t.Fatalf("introspection calls = %d, want 1", got)
+	}
+}
+
+func TestOAuthInactiveTokenRejected(t *testing.T) {
+	is := newIntrospectServer(t, false)
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "bad-token")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+	if resp.Header.Get("WWW-Authenticate") == "" {
+		t.Fatal("missing WWW-Authenticate header")
+	}
+}
+
+func TestOAuthMissingTokenRejected(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+	if got := is.calls.Load(); got != 0 {
+		t.Fatalf("introspection calls = %d, want 0 (no token sent)", got)
+	}
+}
+
+func TestOAuthCache(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), okHandler()))
+	defer srv.Close()
+
+	for i := 0; i < 5; i++ {
+		resp := authRequest(t, srv, "cached-token")
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("request %d: status = %d", i, resp.StatusCode)
+		}
+		_ = resp.Body.Close()
+	}
+	if got := is.calls.Load(); got != 1 {
+		t.Fatalf("introspection calls = %d, want 1 (cached)", got)
+	}
+}
+
+func TestOAuthCacheExpiry(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	ov := NewOAuthValidator(is.URL, 50*time.Millisecond)
+	srv := httptest.NewServer(Middleware(ov, okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	time.Sleep(60 * time.Millisecond)
+	resp = authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	if got := is.calls.Load(); got != 2 {
+		t.Fatalf("introspection calls = %d, want 2 (cache expired)", got)
+	}
+}
+
+func TestClaimsReachHandler(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	seen := make(chan *Claims, 1)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- ClaimsFrom(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), next))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	claims := <-seen
+	if claims == nil || claims.UserID != 7 || claims.Plan != "pro" ||
+		claims.FixedName != "sascha" || len(claims.Scopes) != 1 {
+		t.Fatalf("claims = %+v", claims)
+	}
+}
+
+func TestNewOAuthValidatorDefaults(t *testing.T) {
+	ov := NewOAuthValidator("https://xport.dev/oauth/introspect", 0)
+	if ov.CacheTTL != 60*time.Second {
+		t.Fatalf("CacheTTL = %s, want 60s", ov.CacheTTL)
+	}
+	if ov.HTTPClient == nil || ov.Now == nil {
+		t.Fatal("HTTPClient/Now must be initialized")
+	}
+}

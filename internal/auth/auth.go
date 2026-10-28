@@ -3,37 +3,101 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"errors"
 	"net/http"
 )
 
-// Middleware returns an http.Handler that requires the configured bearer
-// token. An empty token disables authentication and passes everything
-// through (intended for development only).
-func Middleware(token string, next http.Handler) http.Handler {
-	if token == "" {
-		return next
+// Claims describes an authenticated client. For token mode only Valid is
+// meaningful; OAuth mode fills the identity and entitlement fields from
+// the introspection response.
+type Claims struct {
+	Valid     bool
+	UserID    int64
+	Name      string
+	Email     string
+	Plan      string
+	Scopes    []string
+	FixedName string
+}
+
+// Validator decides whether a request may reach the relay API and what
+// the client is entitled to.
+type Validator interface {
+	// Validate inspects the request's bearer token. It returns
+	// ErrUnauthorized when the token is missing or invalid.
+	Validate(r *http.Request) (*Claims, error)
+}
+
+// ErrUnauthorized is returned for missing or invalid tokens.
+type ErrUnauthorized struct{ Reason string }
+
+func (e *ErrUnauthorized) Error() string { return "unauthorized: " + e.Reason }
+
+// unauthorized matches any ErrUnauthorized via errors.As.
+func unauthorizedReason(err error) string {
+	var eu *ErrUnauthorized
+	if errors.As(err, &eu) {
+		return eu.Reason
 	}
-	want := sha256.Sum256([]byte(token))
+	return ""
+}
+
+// Middleware returns an http.Handler that authenticates requests with the
+// validator and rejects everything else with 401 + WWW-Authenticate.
+func Middleware(v Validator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		got := r.Header.Get("Authorization")
-		const prefix = "Bearer "
-		if len(got) < len(prefix) ||
-			subtle.ConstantTimeCompare([]byte(got[:len(prefix)]), []byte(prefix)) != 1 {
-			reject(w)
+		claims, err := v.Validate(r)
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="xport-relay"`)
+			reason := unauthorizedReason(err)
+			if reason == "" {
+				reason = "invalid_token"
+			}
+			http.Error(w, `{"error":"unauthorized","reason":"`+reason+`"}`, http.StatusUnauthorized)
 			return
 		}
-		sum := sha256.Sum256([]byte(got[len(prefix):]))
-		if subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
-			reject(w)
-			return
-		}
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(WithClaims(r.Context(), claims)))
 	})
 }
 
-func reject(w http.ResponseWriter) {
-	w.Header().Set("WWW-Authenticate", `Bearer realm="xport-relay"`)
-	http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+// claimsContextKey is the context key carrying *Claims.
+type claimsContextKey struct{}
+
+// WithClaims stores claims in the context.
+func WithClaims(ctx context.Context, c *Claims) context.Context {
+	return context.WithValue(ctx, claimsContextKey{}, c)
+}
+
+// ClaimsFrom returns the claims stored by Middleware, or nil.
+func ClaimsFrom(ctx context.Context) *Claims {
+	c, _ := ctx.Value(claimsContextKey{}).(*Claims)
+	return c
+}
+
+// TokenValidator implements Validator for the static bearer-token mode.
+// An empty token disables authentication (development only).
+type TokenValidator struct {
+	Token string
+}
+
+// Validate implements Validator.
+func (tv *TokenValidator) Validate(r *http.Request) (*Claims, error) {
+	if tv.Token == "" {
+		return &Claims{Valid: true}, nil
+	}
+	got := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if len(got) < len(prefix) ||
+		subtle.ConstantTimeCompare([]byte(got[:len(prefix)]), []byte(prefix)) != 1 {
+		return nil, &ErrUnauthorized{Reason: "missing or malformed bearer token"}
+	}
+	sum := sha256.Sum256([]byte(got[len(prefix):]))
+	want := sha256.Sum256([]byte(tv.Token))
+	if subtle.ConstantTimeCompare(sum[:], want[:]) != 1 {
+		return nil, &ErrUnauthorized{Reason: "invalid token"}
+	}
+	return &Claims{Valid: true}, nil
 }

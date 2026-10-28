@@ -13,7 +13,7 @@ func okHandler() http.Handler {
 }
 
 func TestEmptyTokenAllowsAll(t *testing.T) {
-	srv := httptest.NewServer(Middleware("", okHandler()))
+	srv := httptest.NewServer(Middleware(&TokenValidator{Token: ""}, okHandler()))
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL)
@@ -27,7 +27,7 @@ func TestEmptyTokenAllowsAll(t *testing.T) {
 }
 
 func TestValidTokenAllowed(t *testing.T) {
-	srv := httptest.NewServer(Middleware("secret-token", okHandler()))
+	srv := httptest.NewServer(Middleware(&TokenValidator{Token: "secret-token"}, okHandler()))
 	defer srv.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
@@ -43,7 +43,7 @@ func TestValidTokenAllowed(t *testing.T) {
 }
 
 func TestMissingTokenRejected(t *testing.T) {
-	srv := httptest.NewServer(Middleware("secret-token", okHandler()))
+	srv := httptest.NewServer(Middleware(&TokenValidator{Token: "secret-token"}, okHandler()))
 	defer srv.Close()
 
 	resp, err := http.Get(srv.URL)
@@ -60,7 +60,7 @@ func TestMissingTokenRejected(t *testing.T) {
 }
 
 func TestWrongTokenRejected(t *testing.T) {
-	srv := httptest.NewServer(Middleware("secret-token", okHandler()))
+	srv := httptest.NewServer(Middleware(&TokenValidator{Token: "secret-token"}, okHandler()))
 	defer srv.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
@@ -76,7 +76,7 @@ func TestWrongTokenRejected(t *testing.T) {
 }
 
 func TestGarbageAuthorizationRejected(t *testing.T) {
-	srv := httptest.NewServer(Middleware("secret-token", okHandler()))
+	srv := httptest.NewServer(Middleware(&TokenValidator{Token: "secret-token"}, okHandler()))
 	defer srv.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
