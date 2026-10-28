@@ -7,7 +7,6 @@ package dataplane
 import (
 	"bufio"
 	"context"
-	"crypto/subtle"
 	"io"
 	"log/slog"
 	"net/http"
@@ -24,10 +23,19 @@ import (
 // connection before giving up.
 const acquireTimeout = 10 * time.Second
 
+// queueWaitTimeout is how long a client data connection waits to be
+// queued on a saturated session before the relay turns it away. Without
+// this bound the queue wait would never fire and one handler goroutine
+// would leak per oversubscribed request. It is the default snapshotted
+// into each Plane at construction; the var exists so tests can shorten
+// it before building the plane.
+var queueWaitTimeout = 30 * time.Second
+
 // Plane wires the session registry to HTTP handlers.
 type Plane struct {
-	registry *session.Registry
-	log      *slog.Logger
+	registry  *session.Registry
+	queueWait time.Duration
+	log       *slog.Logger
 }
 
 // New builds a Plane.
@@ -35,7 +43,11 @@ func New(reg *session.Registry, log *slog.Logger) *Plane {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Plane{registry: reg, log: log}
+	qw := queueWaitTimeout
+	if qw <= 0 {
+		qw = 30 * time.Second
+	}
+	return &Plane{registry: reg, queueWait: qw, log: log}
 }
 
 // DataHandler accepts standing data connections from clients: the
@@ -53,17 +65,26 @@ func (p *Plane) DataHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		// The CLI opens a headerless WebSocket (no Origin), and in
+		// production TLS is terminated at the gateway in front of the
+		// relay, so the origin check has nothing meaningful to verify.
+		InsecureSkipVerify: true,
+	})
 	if err != nil {
 		p.log.Debug("data upgrade failed", "name", name, "err", err)
 		return
 	}
 
 	// The connection outlives this HTTP handler (it is consumed later by
-	// the public side), so it must not die with the request context.
+	// the public side), so the stream context must not die with the
+	// request context. The queue wait, however, is bounded: without a
+	// deadline a saturated session would park this handler forever.
 	streamCtx := context.WithoutCancel(r.Context())
 	stream := wsio.NewStream(streamCtx, conn)
-	if !sess.QueueData(streamCtx, stream) {
+	queueCtx, cancel := context.WithTimeout(streamCtx, p.queueWait)
+	defer cancel()
+	if !sess.QueueData(queueCtx, stream) {
 		conn.Close(websocket.StatusTryAgainLater, "session saturated or gone")
 		return
 	}
@@ -81,6 +102,7 @@ func (p *Plane) PublicHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !passwordOK(sess, r) {
+		p.log.Warn("session auth failed", "name", name, "remote", r.RemoteAddr)
 		w.Header().Set("WWW-Authenticate", `Basic realm="xport"`)
 		http.Error(w, "authentication required", http.StatusUnauthorized)
 		return
@@ -115,6 +137,11 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn)
 	}
 	defer resp.Body.Close()
 
+	// The tunnel framing is hop-by-hop: response headers that govern
+	// connection management must not leak to the public client.
+	for _, h := range hopByHopHeaders {
+		resp.Header.Del(h)
+	}
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, err = io.Copy(w, resp.Body)
@@ -144,14 +171,28 @@ func writeRequest(conn session.DataConn, r *http.Request) error {
 }
 
 // passwordOK checks the session password (HTTP Basic auth) when one was
-// set at registration.
+// set at registration. Wrong attempts count toward a per-session
+// brute-force lockout (see the session package).
 func passwordOK(sess *session.Session, r *http.Request) bool {
 	if sess.Password == "" {
 		return true
 	}
 	user, pass, ok := r.BasicAuth()
 	_ = user // the username is ignored; the password is the shared secret
-	return ok && subtle.ConstantTimeCompare([]byte(pass), []byte(sess.Password)) == 1
+	return ok && sess.PasswordOK(pass)
+}
+
+// hopByHopHeaders are stripped from tunneled responses: they describe
+// the client-relay connection, not the relay-public one.
+var hopByHopHeaders = []string{
+	"Connection",
+	"Keep-Alive",
+	"Proxy-Authenticate",
+	"Proxy-Authorization",
+	"TE",
+	"Trailer",
+	"Transfer-Encoding",
+	"Upgrade",
 }
 
 func copyHeader(dst, src http.Header) {
@@ -161,14 +202,21 @@ func copyHeader(dst, src http.Header) {
 }
 
 // hostLabel extracts the first DNS label from a Host header value,
-// stripping any port.
+// stripping any port. IPv6 literals — bracketed ("[::1]:8080") or raw
+// ("2001:db8::1") — are never tunnel hosts and yield an empty label, so
+// they fall through to the 404 path.
 func hostLabel(hostport string) string {
-	host := hostport
-	if i := strings.LastIndex(hostport, ":"); i > -1 && !strings.Contains(hostport[i:], "]") {
-		host = hostport[:i]
+	switch {
+	case strings.HasPrefix(hostport, "["):
+		return ""
+	case strings.Count(hostport, ":") > 1:
+		// Raw IPv6 literal; its colons make any port ambiguous.
+		return ""
+	case strings.Contains(hostport, ":"):
+		hostport = hostport[:strings.LastIndex(hostport, ":")]
 	}
-	if i := strings.Index(host, "."); i > -1 {
-		host = host[:i]
+	if i := strings.Index(hostport, "."); i > -1 {
+		hostport = hostport[:i]
 	}
-	return strings.ToLower(host)
+	return strings.ToLower(hostport)
 }

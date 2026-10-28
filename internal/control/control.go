@@ -7,6 +7,7 @@ package control
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -21,21 +22,41 @@ import (
 // this window — the client must send pings more often than that.
 const readIdleTimeout = 60 * time.Second
 
+// registerTimeout bounds how long the control socket may sit idle
+// waiting for the first message: it must be a register, immediately.
+// It is the default snapshotted into each Handler at construction; the
+// var exists so tests can shorten it before building the handler.
+var registerTimeout = 30 * time.Second
+
 // Handler serves the control WebSocket endpoint.
 type Handler struct {
-	registry   *session.Registry
-	defaultTTL time.Duration
-	publicBase string
-	log        *slog.Logger
+	registry        *session.Registry
+	defaultTTL      time.Duration
+	maxTTL          time.Duration
+	registerTimeout time.Duration
+	publicBase      string
+	log             *slog.Logger
 }
 
 // New builds a Handler. publicBase is the URL template advertised to
-// clients, e.g. "https://{name}.xport.sh".
-func New(reg *session.Registry, defaultTTL time.Duration, publicBase string, log *slog.Logger) *Handler {
+// clients, e.g. "https://{name}.xport.sh". Register requests asking for
+// a lifetime beyond maxTTL are rejected.
+func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Handler{registry: reg, defaultTTL: defaultTTL, publicBase: publicBase, log: log}
+	rt := registerTimeout
+	if rt <= 0 {
+		rt = 30 * time.Second
+	}
+	return &Handler{
+		registry:        reg,
+		defaultTTL:      defaultTTL,
+		maxTTL:          maxTTL,
+		registerTimeout: rt,
+		publicBase:      publicBase,
+		log:             log,
+	}
 }
 
 // Control message types exchanged as JSON text frames.
@@ -76,7 +97,9 @@ type typedMsg struct {
 // session until the client closes or the connection idles out.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		// CLI clients do not send an Origin header.
+		// The CLI opens a headerless WebSocket (no Origin), and in
+		// production TLS is terminated at the gateway in front of the
+		// relay, so the origin check has nothing meaningful to verify.
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
@@ -87,9 +110,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// First message must be register.
+	// First message must be register; an unauthenticated socket may not
+	// idle here forever (registerTimeout).
+	regCtx, cancel := context.WithTimeout(ctx, h.registerTimeout)
 	var reg registerMsg
-	if err := readJSON(ctx, conn, &reg); err != nil || reg.Type != msgRegister {
+	err = readJSON(regCtx, conn, &reg)
+	cancel()
+	if err != nil || reg.Type != msgRegister {
 		_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: "first message must be register"})
 		conn.Close(websocket.StatusPolicyViolation, "expected register")
 		return
@@ -101,6 +128,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err != nil || d <= 0 {
 			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: `invalid "expires" (e.g. "30m", "2h")`})
 			conn.Close(websocket.StatusPolicyViolation, "invalid expires")
+			return
+		}
+		if d > h.maxTTL {
+			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: fmt.Sprintf(`"expires" exceeds the maximum allowed lifetime of %s`, h.maxTTL)})
+			conn.Close(websocket.StatusPolicyViolation, "expires too long")
 			return
 		}
 		ttl = d

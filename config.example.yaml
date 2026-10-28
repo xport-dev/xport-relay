@@ -24,7 +24,11 @@ logging:
   level: info
 
 limits:
-  # Default lifetime of a tunnel session.
+  # Default lifetime of a tunnel session. NOTE: 60m is only an example,
+  # not the built-in default — the code default is 24h.
   session_ttl: 60m
+  # Maximum lifetime a client may request at registration; longer
+  # requests are rejected. Default: 168h.
+  max_session_ttl: 168h
   # How often expired sessions are reaped.
   cleanup_interval: 1m

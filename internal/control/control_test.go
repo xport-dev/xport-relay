@@ -16,7 +16,7 @@ import (
 func newTestServer(t *testing.T) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, "https://{name}.xport.sh", nil)
+	h := New(reg, time.Hour, 24*time.Hour, "https://{name}.xport.sh", nil)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, reg
@@ -110,6 +110,53 @@ func TestRegisterInvalidExpires(t *testing.T) {
 	}
 }
 
+func TestRegisterExpiresTooLong(t *testing.T) {
+	srv, reg := newTestServer(t)
+	conn := dial(t, srv)
+
+	writeMsg(t, conn, registerMsg{Type: msgRegister, Expires: "48h"})
+	got := readMsg[errorMsg](t, conn)
+	if got.Type != msgError || !strings.Contains(got.Error, "maximum") {
+		t.Errorf("error msg = %+v, want a maximum-lifetime error", got)
+	}
+	if reg.Len() != 0 {
+		t.Error("registry should be empty after rejected register")
+	}
+}
+
+func TestRegisterExpiresAtCap(t *testing.T) {
+	srv, reg := newTestServer(t)
+	conn := dial(t, srv)
+
+	writeMsg(t, conn, registerMsg{Type: msgRegister, Expires: "24h"})
+	got := readMsg[registeredMsg](t, conn)
+	if got.Type != msgRegistered {
+		t.Errorf("type = %q, want registered (cap itself is allowed)", got.Type)
+	}
+	if _, ok := reg.Lookup(got.Name); !ok {
+		t.Error("session not in registry after register at cap")
+	}
+}
+
+func TestRegisterIdleTimeout(t *testing.T) {
+	prev := registerTimeout
+	registerTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { registerTimeout = prev })
+
+	srv, reg := newTestServer(t)
+	conn := dial(t, srv)
+	// Never send a register message: the server must close the socket
+	// rather than leave it open indefinitely.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Error("expected connection to be closed after register timeout")
+	}
+	if reg.Len() != 0 {
+		t.Error("registry should be empty after idle pre-register socket")
+	}
+}
+
 func TestRegisterDuplicateName(t *testing.T) {
 	srv, _ := newTestServer(t)
 	conn1 := dial(t, srv)
@@ -138,6 +185,23 @@ func TestPingPong(t *testing.T) {
 	}
 }
 
+// waitGone polls the registry until the session disappears or the
+// deadline passes, avoiding fixed sleeps that race slow CI runners.
+func waitGone(t *testing.T, reg *session.Registry, name string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, ok := reg.Lookup(name); !ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("session %q still registered", name)
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestCloseUnregisters(t *testing.T) {
 	srv, reg := newTestServer(t)
 	conn := dial(t, srv)
@@ -146,11 +210,7 @@ func TestCloseUnregisters(t *testing.T) {
 	got := readMsg[registeredMsg](t, conn)
 
 	writeMsg(t, conn, typedMsg{Type: msgClose})
-	time.Sleep(50 * time.Millisecond) // let the server process the close
-
-	if _, ok := reg.Lookup(got.Name); ok {
-		t.Error("session still registered after close message")
-	}
+	waitGone(t, reg, got.Name)
 }
 
 func TestDisconnectUnregisters(t *testing.T) {
@@ -161,9 +221,5 @@ func TestDisconnectUnregisters(t *testing.T) {
 	got := readMsg[registeredMsg](t, conn)
 
 	conn.Close(websocket.StatusNormalClosure, "gone")
-	time.Sleep(50 * time.Millisecond)
-
-	if _, ok := reg.Lookup(got.Name); ok {
-		t.Error("session still registered after disconnect")
-	}
+	waitGone(t, reg, got.Name)
 }

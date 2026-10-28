@@ -212,9 +212,13 @@ func TestHostLabel(t *testing.T) {
 		"k7fz2.xport.sh:443": "k7fz2",
 		"DEMO.XPORT.SH":      "demo",
 		"localhost:8080":     "localhost",
-		"[::1]:8080":         "[::1]",
 		"onlylabel":          "onlylabel",
 		"a.b.c.d":            "a",
+		// IPv6 literals are not tunnel hosts: empty label, 404 path.
+		"[::1]:8080":  "",
+		"[::1]":       "",
+		"::1":         "",
+		"2001:db8::1": "",
 	}
 	for in, want := range tests {
 		if got := hostLabel(in); got != want {

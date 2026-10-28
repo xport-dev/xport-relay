@@ -56,6 +56,9 @@ type LoggingConfig struct {
 type LimitsConfig struct {
 	// SessionTTL is the default lifetime of a tunnel session.
 	SessionTTL time.Duration `mapstructure:"session_ttl"`
+	// MaxSessionTTL caps the lifetime a client may request at register
+	// time; longer requests are rejected.
+	MaxSessionTTL time.Duration `mapstructure:"max_session_ttl"`
 	// CleanupInterval is how often expired sessions are reaped.
 	CleanupInterval time.Duration `mapstructure:"cleanup_interval"`
 }
@@ -73,6 +76,7 @@ func Default() *Config {
 		Logging: LoggingConfig{Level: "info"},
 		Limits: LimitsConfig{
 			SessionTTL:      24 * time.Hour,
+			MaxSessionTTL:   168 * time.Hour,
 			CleanupInterval: time.Minute,
 		},
 	}
@@ -127,6 +131,7 @@ func viperFor() *viper.Viper {
 	v.SetDefault("auth.token", d.Auth.Token)
 	v.SetDefault("logging.level", d.Logging.Level)
 	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
+	v.SetDefault("limits.max_session_ttl", d.Limits.MaxSessionTTL)
 	v.SetDefault("limits.cleanup_interval", d.Limits.CleanupInterval)
 	return v
 }

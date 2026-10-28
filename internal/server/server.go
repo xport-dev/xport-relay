@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"xport.dev/relay/internal/auth"
@@ -23,6 +24,7 @@ type Server struct {
 	cfg      *config.Config
 	log      *slog.Logger
 	srv      *http.Server
+	mu       sync.Mutex // guards ln (set once listening, read by Addr)
 	ln       net.Listener
 	registry *session.Registry
 }
@@ -35,12 +37,16 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	registry := session.NewRegistry()
 	plane := dataplane.New(registry, log)
 
+	if cfg.Auth.Token == "" {
+		log.Warn("auth.token is empty: client-facing endpoints are unauthenticated; set auth.token before exposing this relay")
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 
 	// Client-facing API: control and data channels (authenticated).
 	api := http.NewServeMux()
-	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Server.PublicBase, log))
+	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/v1/", auth.Middleware(cfg.Auth.Token, api))
 
@@ -54,6 +60,15 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		srv: &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 10 * time.Second,
+			// ReadTimeout bounds slow clients on ordinary requests. The
+			// WebSocket endpoints are exempt: the connection is hijacked
+			// at upgrade, after which these deadlines no longer apply.
+			ReadTimeout: 60 * time.Second,
+			// IdleTimeout reaps keep-alive connections that go quiet.
+			IdleTimeout: 90 * time.Second,
+			// WriteTimeout stays unset on purpose: tunneled responses
+			// stream for arbitrarily long (large downloads, SSE).
+			MaxHeaderBytes: 1 << 20, // 1 MiB
 		},
 	}
 }
@@ -66,6 +81,8 @@ func (s *Server) Registry() *session.Registry {
 
 // Addr returns the address the server is listening on once started.
 func (s *Server) Addr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.ln == nil {
 		return ""
 	}
@@ -81,7 +98,9 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", addr, err)
 	}
+	s.mu.Lock()
 	s.ln = ln
+	s.mu.Unlock()
 	s.log.Info("relay listening", "addr", ln.Addr().String(), "tls", s.cfg.TLS.CertFile != "")
 
 	stopCleanup := s.startCleanup(ctx)

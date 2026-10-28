@@ -26,6 +26,7 @@ type Session struct {
 	ExpiresAt time.Time
 
 	pending chan DataConn
+	auth    auth
 }
 
 // Registry stores sessions by name.
@@ -69,6 +70,7 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 		ExpiresAt: now.Add(ttl),
 	}
 	s.initPending()
+	s.auth.initAuth()
 	r.sessions[name] = s
 	return s, nil
 }

@@ -29,6 +29,9 @@ func TestLoadDefaultsWhenNoFile(t *testing.T) {
 	if cfg.Limits.SessionTTL != 24*time.Hour {
 		t.Errorf("Limits.SessionTTL = %v, want 24h", cfg.Limits.SessionTTL)
 	}
+	if cfg.Limits.MaxSessionTTL != 168*time.Hour {
+		t.Errorf("Limits.MaxSessionTTL = %v, want 168h", cfg.Limits.MaxSessionTTL)
+	}
 }
 
 func TestLoadFile(t *testing.T) {
@@ -44,6 +47,8 @@ auth:
   token: test-token
 logging:
   level: debug
+limits:
+  max_session_ttl: 12h
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -64,6 +69,9 @@ logging:
 	}
 	if cfg.Logging.Level != "debug" {
 		t.Errorf("Logging.Level = %q", cfg.Logging.Level)
+	}
+	if cfg.Limits.MaxSessionTTL != 12*time.Hour {
+		t.Errorf("Limits.MaxSessionTTL = %v, want 12h", cfg.Limits.MaxSessionTTL)
 	}
 }
 
