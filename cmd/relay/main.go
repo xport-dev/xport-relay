@@ -1,4 +1,4 @@
-// Command relay is the Xport relay server entry point.
+// Command relay is the xPort relay server entry point.
 package main
 
 import (

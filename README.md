@@ -1,11 +1,11 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://cdn.xport.dev/logo/xport_logo_w.png">
-  <img alt="Xport logo" src="https://cdn.xport.dev/logo/xport_logo.png" width="420">
+  <img alt="xPort logo" src="https://cdn.xport.dev/logo/xport_logo.png" width="420">
 </picture>
 
-# Xport Relay
+# xPort Relay
 
-Bridges public HTTPS endpoints to local [Xport](https://github.com/xport-dev/xport-cli)
+Bridges public HTTPS endpoints to local [xPort](https://github.com/xport-dev/xport-cli)
 clients. Zero-storage by design: content is relayed, never persisted.
 
 The relay is the server half of the tunnel pair: the CLI opens a control

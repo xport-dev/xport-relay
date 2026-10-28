@@ -1,4 +1,4 @@
-# Xport Relay — release
+# xPort Relay — release
 # Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
 #
 # Runs ONLY when a tag v* is pushed. Builds the Linux binaries with

@@ -1,4 +1,4 @@
-# Xport Relay — CI
+# xPort Relay — CI
 # Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
 #
 # Runs on every push and pull request: build, vet, and the full test

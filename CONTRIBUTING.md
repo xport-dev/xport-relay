@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in the Xport relay.
+Thanks for your interest in the xPort relay.
 
 ## Ground rules
 

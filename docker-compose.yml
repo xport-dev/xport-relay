@@ -1,4 +1,4 @@
-# Xport Relay — convenience example, NOT used by CI.
+# xPort Relay — convenience example, NOT used by CI.
 # Requires a relay.yaml next to this file (see config.example.yaml);
 # environment variables (XPORT_RELAY_*) work instead of the mounted file.
 services:
@@ -12,7 +12,7 @@ services:
     # env_file:
     #   - relay.env
 
-  # Run an Xport gateway alongside the relay:
+  # Run an xPort gateway alongside the relay:
   # gateway:
   #   image: ghcr.io/xport-dev/xport-gateway:latest
   #   restart: unless-stopped
