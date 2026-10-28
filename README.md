@@ -48,6 +48,34 @@ matches `server.public_base`, e.g. `*.xport.sh`.
 
 Stop with `Ctrl-C` or `SIGTERM` — the server shuts down gracefully.
 
+## Docker
+
+Multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR on
+every release:
+
+```bash
+docker run -d --name xport-relay \
+  -p 8080:8080 \
+  -v "$PWD/relay.yaml:/etc/xport/relay.yaml:ro" \
+  ghcr.io/xport-dev/xport-relay:latest
+```
+
+Images:
+`ghcr.io/xport-dev/xport-relay:latest`,
+`ghcr.io/xport-dev/xport-relay:<tag>`.
+
+Configuration comes from the mounted `/etc/xport/relay.yaml` **or**
+entirely from environment variables — no file needed. The most important
+ones:
+
+- `XPORT_RELAY_AUTH_TOKEN` — bearer token clients must present
+- `XPORT_RELAY_SERVER_PUBLIC_BASE` — public URL template (`https://{name}.…`)
+- `XPORT_RELAY_SERVER_HOST` / `XPORT_RELAY_SERVER_PORT` — listen address
+- `XPORT_RELAY_LOGGING_LEVEL` — `debug`, `info`, `warn`, `error`
+
+A [docker-compose.yml](docker-compose.yml) example is included for
+convenience (also shows the gateway alongside).
+
 ## Protocol
 
 The wire protocol is specified in
@@ -76,8 +104,9 @@ git tag v0.1.0 && git push origin v0.1.0
 binaries, `version.json` and `install.sh` to the `xport-relay-installer`
 R2 bucket. Required GitHub secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY`,
 `R2_SECRET_ACCESS_KEY`; variable: `R2_BASE_URL` (public bucket URL,
-e.g. `https://install.xport.sh`). A published version is immutable —
-re-publishing the same tag fails on purpose.
+e.g. `https://install.xport.sh`). The GHCR image push uses
+`GITHUB_TOKEN` automatically — no extra secret. A published version is
+immutable — re-publishing the same tag fails on purpose.
 
 ## Test
 

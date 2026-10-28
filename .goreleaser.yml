@@ -40,6 +40,41 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+# Multi-arch OCI images published to GHCR (linux/amd64 + linux/arm64).
+# Only the Linux builds feed the docker builder. Per-arch images are
+# tagged with an arch suffix and joined into multi-arch manifests.
+dockers:
+  - id: xport-relay-amd64
+    ids: [xport-relay]
+    image_templates:
+      - "ghcr.io/xport-dev/xport-relay:{{ .Tag }}-amd64"
+      - "ghcr.io/xport-dev/xport-relay:latest-amd64"
+    dockerfile: Dockerfile
+    use: buildx
+    goarch: amd64
+    build_flag_templates:
+      - "--platform=linux/amd64"
+  - id: xport-relay-arm64
+    ids: [xport-relay]
+    image_templates:
+      - "ghcr.io/xport-dev/xport-relay:{{ .Tag }}-arm64"
+      - "ghcr.io/xport-dev/xport-relay:latest-arm64"
+    dockerfile: Dockerfile
+    use: buildx
+    goarch: arm64
+    build_flag_templates:
+      - "--platform=linux/arm64"
+
+docker_manifests:
+  - name_template: "ghcr.io/xport-dev/xport-relay:{{ .Tag }}"
+    image_templates:
+      - "ghcr.io/xport-dev/xport-relay:{{ .Tag }}-amd64"
+      - "ghcr.io/xport-dev/xport-relay:{{ .Tag }}-arm64"
+  - name_template: "ghcr.io/xport-dev/xport-relay:latest"
+    image_templates:
+      - "ghcr.io/xport-dev/xport-relay:latest-amd64"
+      - "ghcr.io/xport-dev/xport-relay:latest-arm64"
+
 release:
   # Public downloads come from the R2 bucket; the GitHub release is the
   # internal record.

@@ -1,0 +1,22 @@
+# Xport Relay — convenience example, NOT used by CI.
+# Requires a relay.yaml next to this file (see config.example.yaml);
+# environment variables (XPORT_RELAY_*) work instead of the mounted file.
+services:
+  relay:
+    image: ghcr.io/xport-dev/xport-relay:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./relay.yaml:/etc/xport/relay.yaml:ro
+    # env_file:
+    #   - relay.env
+
+  # Run an Xport gateway alongside the relay:
+  # gateway:
+  #   image: ghcr.io/xport-dev/xport-gateway:latest
+  #   restart: unless-stopped
+  #   ports:
+  #     - "8081:8081"
+  #   volumes:
+  #     - ./gateway.yaml:/etc/xport/gateway.yaml:ro
