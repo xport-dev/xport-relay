@@ -3,46 +3,66 @@
 Bridges public HTTPS endpoints to local [Xport](https://github.com/xport-dev/xport-cli)
 clients. Zero-storage by design: content is relayed, never persisted.
 
-## Status
+The relay is the server half of the tunnel pair: the CLI opens a control
+channel, registers a session, and stands ready on data connections; the
+relay matches incoming public requests to those sessions and streams the
+bytes both ways.
 
-Early development. Implemented so far:
+## Features
 
-- HTTP server with graceful shutdown
-- Public `GET /healthz` endpoint
-- Bearer-token authentication for client-facing routes
-- YAML configuration with environment overrides
+- WebSocket control plane (`/v1/control`): register, heartbeat, close
+- Session registry with TTL expiry, random or reserved-free custom names
+- HTTP/1.1-preamble data plane (`/v1/data` + public vhost routing)
+- Constant-time bearer authentication on all client-facing routes
+- Optional per-session password (HTTP Basic) on the public side
+- YAML configuration with environment overrides (`XPORT_RELAY_*`)
+- Graceful shutdown, session reaping, structured logs (slog)
 
-The tunnel data plane (registering tunnels, streaming traffic) is next
-(see `../FEATURELIST.md`).
+## Self-host quickstart
 
-## Build
-
-```bash
-go build -o relay ./cmd/relay
-```
-
-## Run
-
-```bash
-cp config.example.yaml /etc/xport/relay.yaml   # or use env vars
-./relay
-```
-
-Stop with `Ctrl-C` or `SIGTERM` — the server shuts down gracefully.
-
-## Install
-
-On Linux, as root:
+Install the latest release on Linux:
 
 ```bash
 curl -fsSL https://install.xport.sh/install.sh | sh
 ```
 
-The script detects the architecture (amd64/arm64), downloads the binary
-from the R2 bucket, verifies its sha256 checksum and installs it to
-`/usr/local/bin`. Updating is the same command — it always installs the
-latest release. To pin a version: `XPORT_RELAY_VERSION=v0.1.0 sh -c
-'curl -fsSL https://install.xport.sh/install.sh | sh'`.
+Or build from source (Go 1.27+):
+
+```bash
+go build -o relay ./cmd/relay
+```
+
+Configure via `/etc/xport/relay.yaml` (see `config.example.yaml`; override
+the directory with `XPORT_RELAY_CONFIG_DIR`) or entirely via environment
+variables, then run:
+
+```bash
+cp config.example.yaml /etc/xport/relay.yaml
+./relay
+```
+
+At minimum, set `auth.token` — without it the client-facing API is
+unauthenticated. Put the relay behind a TLS-terminating proxy (or use the
+built-in `tls.*` options) and point a wildcard DNS record at it that
+matches `server.public_base`, e.g. `*.xport.sh`.
+
+Stop with `Ctrl-C` or `SIGTERM` — the server shuts down gracefully.
+
+## Protocol
+
+The wire protocol is specified in
+[xport-dev/xport-protocol](https://github.com/xport-dev/xport-protocol):
+the relay serializes the incoming request, the client replays it to the
+local target and returns the raw response bytes.
+
+## Documentation
+
+User and operator docs live at [docs.xport.dev](https://docs.xport.dev).
+
+## Security
+
+Please report vulnerabilities privately — see
+[SECURITY.md](SECURITY.md) for contact and process.
 
 ## Release (maintainers)
 
@@ -58,12 +78,6 @@ R2 bucket. Required GitHub secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY`,
 `R2_SECRET_ACCESS_KEY`; variable: `R2_BASE_URL` (public bucket URL,
 e.g. `https://install.xport.sh`). A published version is immutable —
 re-publishing the same tag fails on purpose.
-
-## Configuration
-
-Configuration file: `/etc/xport/relay.yaml` (override the directory with
-`XPORT_RELAY_CONFIG_DIR`). Every option also works as an environment
-variable, e.g. `XPORT_RELAY_SERVER_PORT` or `XPORT_RELAY_AUTH_TOKEN`.
 
 ## Test
 
