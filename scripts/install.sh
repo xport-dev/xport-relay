@@ -3,16 +3,16 @@
 #
 # Xport Relay installer for Linux:
 #
-#   curl -fsSL https://install.xport.sh/install.sh | sh
+#   curl -fsSL https://install.xport.host/install.sh | sh
 #
 # Environment:
 #   XPORT_RELAY_VERSION      tag to install, e.g. v0.1.0 (default: latest)
 #   XPORT_RELAY_INSTALL_DIR  target directory (default: /usr/local/bin if
 #                            writable, else ~/.local/bin)
-#   XPORT_RELAY_BASE_URL     download root (default: https://install.xport.sh)
+#   XPORT_RELAY_BASE_URL     download root (default: https://install.xport.host)
 set -eu
 
-BASE_URL="${XPORT_RELAY_BASE_URL:-https://install.xport.sh}"
+BASE_URL="${XPORT_RELAY_BASE_URL:-https://install.xport.host}"
 VERSION="${XPORT_RELAY_VERSION:-latest}"
 NAME="xport-relay"
 
