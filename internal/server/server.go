@@ -38,7 +38,9 @@ func validator(cfg *config.Config, log *slog.Logger) auth.Validator {
 			break
 		}
 		log.Info("client authentication via OAuth introspection", "url", cfg.Auth.IntrospectURL, "cache_ttl", cfg.Auth.CacheTTL)
-		return auth.NewOAuthValidator(cfg.Auth.IntrospectURL, cfg.Auth.CacheTTL)
+		ov := auth.NewOAuthValidator(cfg.Auth.IntrospectURL, cfg.Auth.CacheTTL)
+		ov.AllowAnonymous = cfg.Auth.AllowAnonymous
+		return ov
 	case "token":
 	default:
 		log.Warn("unknown auth.mode, using token mode", "mode", cfg.Auth.Mode)

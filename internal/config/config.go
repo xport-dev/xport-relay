@@ -53,6 +53,9 @@ type AuthConfig struct {
 	IntrospectURL string `mapstructure:"introspect_url"`
 	// CacheTTL is how long introspection answers are cached (default 60s).
 	CacheTTL time.Duration `mapstructure:"cache_ttl"`
+	// AllowAnonymous lets requests without a token through as anonymous
+	// free-tier clients (hosted free tier). Ignored in token mode.
+	AllowAnonymous bool `mapstructure:"allow_anonymous"`
 }
 
 // LoggingConfig controls log output.
@@ -140,6 +143,7 @@ func viperFor() *viper.Viper {
 	v.SetDefault("auth.mode", d.Auth.Mode)
 	v.SetDefault("auth.introspect_url", d.Auth.IntrospectURL)
 	v.SetDefault("auth.cache_ttl", d.Auth.CacheTTL)
+	v.SetDefault("auth.allow_anonymous", d.Auth.AllowAnonymous)
 	v.SetDefault("logging.level", d.Logging.Level)
 	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
 	v.SetDefault("limits.max_session_ttl", d.Limits.MaxSessionTTL)

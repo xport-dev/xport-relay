@@ -14,12 +14,18 @@ import (
 // OAuthValidator implements Validator for `auth.mode: oauth`. Tokens are
 // validated against an RFC 7662-style introspection endpoint (the account
 // website) with a short-lived in-memory cache to keep register latency
-// low and the account server quiet.
+// low and the account server quiet. When AllowAnonymous is set, requests
+// without a bearer token pass as anonymous free-tier clients — that is
+// what keeps `xport 3000` working without `xport login` on the hosted
+// free tier.
 type OAuthValidator struct {
 	// IntrospectURL is the endpoint tokens are POSTed to.
 	IntrospectURL string
 	// CacheTTL is how long a positive (or negative) answer is reused.
 	CacheTTL time.Duration
+	// AllowAnonymous lets requests without a bearer token through as
+	// anonymous free-tier clients.
+	AllowAnonymous bool
 	// HTTPClient performs the introspection requests.
 	HTTPClient *http.Client
 	// Now is replaceable in tests.
@@ -65,6 +71,9 @@ type introspectResponse struct {
 func (ov *OAuthValidator) Validate(r *http.Request) (*Claims, error) {
 	token, err := bearerToken(r)
 	if err != nil {
+		if ov.AllowAnonymous {
+			return &Claims{Valid: true, Anonymous: true, Plan: "free"}, nil
+		}
 		return nil, err
 	}
 	if claims, hit := ov.lookup(token); hit {

@@ -12,9 +12,11 @@ import (
 
 // Claims describes an authenticated client. For token mode only Valid is
 // meaningful; OAuth mode fills the identity and entitlement fields from
-// the introspection response.
+// the introspection response. Anonymous requests (allowed only when the
+// validator opts in) carry Anonymous and the free plan.
 type Claims struct {
 	Valid     bool
+	Anonymous bool
 	UserID    int64
 	Name      string
 	Email     string

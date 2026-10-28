@@ -26,6 +26,9 @@ auth:
   introspect_url: ""
   # How long introspection answers are cached (default 60s).
   cache_ttl: "60s"
+  # Allow requests without a token as anonymous free-tier clients
+  # (hosted free tier). Default false.
+  allow_anonymous: false
 
 logging:
   # Log level: debug, info, warn, error.

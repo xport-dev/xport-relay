@@ -163,3 +163,41 @@ func TestNewOAuthValidatorDefaults(t *testing.T) {
 		t.Fatal("HTTPClient/Now must be initialized")
 	}
 }
+
+func TestAnonymousAllowedWhenEnabled(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	ov := NewOAuthValidator(is.URL, time.Minute)
+	ov.AllowAnonymous = true
+	seen := make(chan *Claims, 1)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- ClaimsFrom(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(Middleware(ov, next))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", resp.StatusCode)
+	}
+	claims := <-seen
+	if claims == nil || !claims.Anonymous || !claims.Valid || claims.Plan != "free" {
+		t.Fatalf("claims = %+v, want anonymous free", claims)
+	}
+	if got := is.calls.Load(); got != 0 {
+		t.Fatalf("introspection calls = %d, want 0 for anonymous", got)
+	}
+}
+
+func TestAnonymousRejectedWhenDisabled(t *testing.T) {
+	is := newIntrospectServer(t, true)
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
