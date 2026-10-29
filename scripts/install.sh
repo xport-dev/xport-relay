@@ -1,7 +1,7 @@
 #!/bin/sh
 # Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
 #
-# Xport Relay installer for Linux:
+# xPort Relay installer for Linux:
 #
 #   curl -fsSL https://install.xport.host/install.sh | sh
 #
