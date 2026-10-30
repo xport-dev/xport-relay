@@ -16,6 +16,7 @@ import (
 	"xport.dev/relay/internal/config"
 	"xport.dev/relay/internal/control"
 	"xport.dev/relay/internal/dataplane"
+	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/session"
 )
 
@@ -59,13 +60,14 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	registry := session.NewRegistry()
 	plane := dataplane.New(registry, log)
 	v := validator(cfg, log)
+	policy := namePolicy(cfg, log)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 
 	// Client-facing API: control and data channels (authenticated).
 	api := http.NewServeMux()
-	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, log))
+	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, policy, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/v1/", auth.Middleware(v, api))
 
@@ -89,6 +91,33 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 			// stream for arbitrarily long (large downloads, SSE).
 			MaxHeaderBytes: 1 << 20, // 1 MiB
 		},
+	}
+}
+
+// namePolicy builds the hosted-tier name policy. Token mode (no
+// identities) uses the same code path but opts out of enforcement;
+// a missing names file falls back to an in-memory store so the relay
+// always starts.
+func namePolicy(cfg *config.Config, log *slog.Logger) *names.Policy {
+	store := names.Store(names.NewMemStore())
+	if cfg.Storage.NamesFile != "" {
+		fs, err := names.OpenFile(cfg.Storage.NamesFile)
+		if err != nil {
+			log.Error("names file unusable, falling back to in-memory reservations", "path", cfg.Storage.NamesFile, "err", err)
+		} else {
+			store = fs
+			log.Info("name reservations persisted", "path", cfg.Storage.NamesFile)
+		}
+	}
+	if cfg.Auth.Mode == "oauth" {
+		log.Info("name policy enforced", "anon_random_length", cfg.Names.AnonRandomLen, "free_limit", cfg.Names.FreeLimit, "pro_limit", cfg.Names.ProLimit, "extra_blocked", len(cfg.Names.Blocked))
+	}
+	return &names.Policy{
+		Store:         store,
+		Blocked:       names.BlockedSet(cfg.Names.Blocked),
+		AnonRandomLen: cfg.Names.AnonRandomLen,
+		FreeLimit:     cfg.Names.FreeLimit,
+		ProLimit:      cfg.Names.ProLimit,
 	}
 }
 

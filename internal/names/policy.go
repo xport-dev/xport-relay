@@ -1,0 +1,136 @@
+package names
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"xport.dev/relay/internal/auth"
+)
+
+// Default limits and lengths, applied when the configuration leaves
+// them at zero.
+const (
+	DefaultAnonRandomLen = 20
+	DefaultFreeLimit     = 3
+	DefaultProLimit      = 10
+	defaultRandomLen     = 5 // legacy short randoms (token mode, authed users)
+)
+
+// Decision is the outcome of a name-policy check.
+type Decision struct {
+	// Name is the effective requested name; empty means the registry
+	// must assign a random name of RandomLen characters.
+	Name      string
+	RandomLen int
+}
+
+// Policy decides which session names a client may register. A nil or
+// identity-less policy context (token mode) opts out of all enforcement.
+type Policy struct {
+	Store         Store
+	Blocked       map[string]bool
+	AnonRandomLen int // random name length for anonymous clients
+	FreeLimit     int // custom-name limit, free+login tier
+	ProLimit      int // custom-name limit, vanity (pro/team) tier
+}
+
+// Policy errors surfaced to the client via the control channel.
+var (
+	ErrAnonymousCustomName = errors.New("custom names require an account — run `xport login` (free) or upgrade to a paid plan")
+	ErrNameBlocked         = errors.New("name is blocked")
+	ErrNameOwned           = errors.New("name is reserved by another account")
+	ErrLimitReached        = errors.New("name limit reached for your plan")
+)
+
+// scopeVanity is the introspection scope granting paid name features.
+const scopeVanity = "vanity"
+
+// Decide resolves the effective name for a register request. claims is
+// the authenticated identity from the request context; requested is the
+// client-supplied name ("" = no preference).
+func (p *Policy) Decide(claims *auth.Claims, requested string) (Decision, error) {
+	if p.enforced(claims) {
+		return p.decide(claims, requested)
+	}
+	// Legacy mode (token mode / unauthenticated relay): full freedom,
+	// nothing persisted.
+	return Decision{Name: requested, RandomLen: defaultRandomLen}, nil
+}
+
+// enforced reports whether policy enforcement applies to these claims.
+// Token mode returns claims with neither Anonymous nor UserID — that is
+// the opt-out signal for self-hosters.
+func (p *Policy) enforced(claims *auth.Claims) bool {
+	return claims != nil && (claims.Anonymous || claims.UserID != 0)
+}
+
+func (p *Policy) decide(c *auth.Claims, requested string) (Decision, error) {
+	if c.Anonymous {
+		if requested != "" {
+			return Decision{}, ErrAnonymousCustomName
+		}
+		return Decision{RandomLen: p.anonRandomLen()}, nil
+	}
+
+	if requested == "" {
+		if c.FixedName != "" && p.claim(c, c.FixedName, KindFixed) == nil {
+			return Decision{Name: c.FixedName}, nil
+		}
+		return Decision{RandomLen: defaultRandomLen}, nil
+	}
+
+	if p.Blocked[requested] {
+		return Decision{}, fmt.Errorf("%w: %q", ErrNameBlocked, requested)
+	}
+	if err := p.claim(c, requested, KindCustom); err != nil {
+		return Decision{}, err
+	}
+	return Decision{Name: requested}, nil
+}
+
+// claim reserves name for c when free. Re-claiming one's own name is a
+// no-op; the fixed name never counts against the custom limit.
+func (p *Policy) claim(c *auth.Claims, name, kind string) error {
+	if e, ok := p.Store.Owner(name); ok {
+		if e.UserID == c.UserID {
+			return nil
+		}
+		return fmt.Errorf("%w: %q", ErrNameOwned, name)
+	}
+	if kind == KindCustom {
+		limit := p.freeLimit()
+		if hasVanity(c) {
+			limit = p.proLimit()
+		}
+		if p.Store.CountFor(c.UserID) >= limit {
+			return fmt.Errorf("%w (limit %d)", ErrLimitReached, limit)
+		}
+	}
+	return p.Store.Reserve(Entry{Name: name, UserID: c.UserID, Kind: kind})
+}
+
+func hasVanity(c *auth.Claims) bool {
+	return slices.Contains(c.Scopes, scopeVanity) || c.Plan == "pro" || c.Plan == "team"
+}
+
+func (p *Policy) anonRandomLen() int {
+	if p.AnonRandomLen > 0 {
+		return p.AnonRandomLen
+	}
+	return DefaultAnonRandomLen
+}
+
+func (p *Policy) freeLimit() int {
+	if p.FreeLimit > 0 {
+		return p.FreeLimit
+	}
+	return DefaultFreeLimit
+}
+
+func (p *Policy) proLimit() int {
+	if p.ProLimit > 0 {
+		return p.ProLimit
+	}
+	return DefaultProLimit
+}

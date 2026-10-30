@@ -1,0 +1,172 @@
+// Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
+// SPDX-License-Identifier: BUSL-1.1
+
+package names
+
+import (
+	"errors"
+	"testing"
+
+	"xport.dev/relay/internal/auth"
+)
+
+func testPolicy() *Policy {
+	return &Policy{
+		Store:         NewMemStore(),
+		Blocked:       BlockedSet(nil),
+		AnonRandomLen: 20,
+		FreeLimit:     2,
+		ProLimit:      4,
+	}
+}
+
+func anonClaims() *auth.Claims {
+	return &auth.Claims{Valid: true, Anonymous: true, Plan: "free"}
+}
+
+func freeClaims(id int64) *auth.Claims {
+	return &auth.Claims{Valid: true, UserID: id, Plan: "free"}
+}
+
+func proClaims(id int64, fixed string) *auth.Claims {
+	return &auth.Claims{Valid: true, UserID: id, Plan: "pro", Scopes: []string{"vanity"}, FixedName: fixed}
+}
+
+func TestLegacyModeUnrestricted(t *testing.T) {
+	p := testPolicy()
+	for _, claims := range []*auth.Claims{nil, {Valid: true}} { // token-mode claims have no identity
+		dec, err := p.Decide(claims, "anything")
+		if err != nil {
+			t.Fatalf("legacy Decide(%v) err = %v", claims, err)
+		}
+		if dec.Name != "anything" || dec.RandomLen != 5 {
+			t.Errorf("legacy decision = %+v", dec)
+		}
+	}
+}
+
+func TestAnonymousGetsLongRandom(t *testing.T) {
+	p := testPolicy()
+	dec, err := p.Decide(anonClaims(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Name != "" || dec.RandomLen != 20 {
+		t.Errorf("anonymous decision = %+v, want random len 20", dec)
+	}
+}
+
+func TestAnonymousCustomNameRejected(t *testing.T) {
+	p := testPolicy()
+	_, err := p.Decide(anonClaims(), "demo")
+	if !errors.Is(err, ErrAnonymousCustomName) {
+		t.Errorf("err = %v, want ErrAnonymousCustomName", err)
+	}
+}
+
+func TestFreeUserClaimsName(t *testing.T) {
+	p := testPolicy()
+	dec, err := p.Decide(freeClaims(1), "my-demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Name != "my-demo" {
+		t.Errorf("decision = %+v", dec)
+	}
+	if got := p.Store.CountFor(1); got != 1 {
+		t.Errorf("reservations = %d, want 1", got)
+	}
+}
+
+func TestFreeUserLimitEnforced(t *testing.T) {
+	p := testPolicy() // FreeLimit 2
+	if _, err := p.Decide(freeClaims(1), "a1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Decide(freeClaims(1), "a2"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Decide(freeClaims(1), "a3"); !errors.Is(err, ErrLimitReached) {
+		t.Errorf("third name err = %v, want ErrLimitReached", err)
+	}
+	// Re-claiming an existing name does not hit the limit.
+	if _, err := p.Decide(freeClaims(1), "a1"); err != nil {
+		t.Errorf("reclaim own name err = %v", err)
+	}
+}
+
+func TestFixedNameDoesNotCountAgainstLimit(t *testing.T) {
+	p := testPolicy() // FreeLimit 2
+	c := freeClaims(1)
+	c.FixedName = "sascha"
+	if _, err := p.Decide(c, "sascha"); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Store.CountFor(1); got != 1 {
+		t.Errorf("fixed name counted: reservations = %d, want 1", got)
+	}
+}
+
+func TestFixedNameAutoAssigned(t *testing.T) {
+	p := testPolicy()
+	dec, err := p.Decide(proClaims(7, "acme"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dec.Name != "acme" {
+		t.Errorf("decision = %+v, want fixed name acme", dec)
+	}
+	if e, ok := p.Store.Owner("acme"); !ok || e.Kind != KindFixed || e.UserID != 7 {
+		t.Errorf("fixed reservation = %+v, %v", e, ok)
+	}
+}
+
+func TestOwnershipEnforced(t *testing.T) {
+	p := testPolicy()
+	if _, err := p.Decide(freeClaims(1), "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Decide(freeClaims(2), "mine"); !errors.Is(err, ErrNameOwned) {
+		t.Errorf("other user err = %v, want ErrNameOwned", err)
+	}
+	// Anonymous can never take a reserved name either (owned error wins
+	// over the anonymous rule when a name is requested).
+	if _, err := p.Decide(anonClaims(), "mine"); !errors.Is(err, ErrAnonymousCustomName) {
+		t.Errorf("anonymous err = %v, want ErrAnonymousCustomName", err)
+	}
+}
+
+func TestBlockedWords(t *testing.T) {
+	p := testPolicy()
+	for _, name := range []string{"www", "login", "paypal", "billing", "xport"} {
+		if _, err := p.Decide(freeClaims(1), name); !errors.Is(err, ErrNameBlocked) {
+			t.Errorf("blocked name %q err = %v, want ErrNameBlocked", name, err)
+		}
+	}
+	// Built-in list does not block ordinary names.
+	if _, err := p.Decide(freeClaims(1), "mylogin-page"); err != nil {
+		t.Errorf("non-exact match must not block: %v", err)
+	}
+}
+
+func TestExtraBlockedWords(t *testing.T) {
+	p := testPolicy()
+	p.Blocked = BlockedSet([]string{"sascha-corp"})
+	if _, err := p.Decide(freeClaims(1), "sascha-corp"); !errors.Is(err, ErrNameBlocked) {
+		t.Errorf("extra blocked err = %v", err)
+	}
+}
+
+func TestProLimitAndScope(t *testing.T) {
+	p := testPolicy() // ProLimit 4
+	c := proClaims(9, "acme")
+	for i, name := range []string{"n1", "n2", "n3", "n4", "n5"} {
+		_, err := p.Decide(c, name)
+		if i < 4 && err != nil {
+			t.Fatalf("pro name %d err = %v", i, err)
+		}
+		if i == 4 && !errors.Is(err, ErrLimitReached) {
+			t.Errorf("5th pro name err = %v, want ErrLimitReached", err)
+		}
+	}
+}

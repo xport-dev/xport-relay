@@ -8,7 +8,7 @@ import (
 
 func TestRegisterRandomName(t *testing.T) {
 	r := NewRegistry()
-	s, err := r.Register("", "http://localhost:3000", "", 0, time.Hour)
+	s, err := r.Register("", "http://localhost:3000", "", 0, time.Hour, 0)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -25,7 +25,7 @@ func TestRegisterRandomName(t *testing.T) {
 
 func TestRegisterCustomName(t *testing.T) {
 	r := NewRegistry()
-	s, err := r.Register("demo", "http://localhost:3000", "", 30*time.Minute, time.Hour)
+	s, err := r.Register("demo", "http://localhost:3000", "", 30*time.Minute, time.Hour, 0)
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
@@ -39,10 +39,10 @@ func TestRegisterCustomName(t *testing.T) {
 
 func TestRegisterDuplicateName(t *testing.T) {
 	r := NewRegistry()
-	if _, err := r.Register("demo", "http://a", "", 0, time.Hour); err != nil {
+	if _, err := r.Register("demo", "http://a", "", 0, time.Hour, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Register("demo", "http://b", "", 0, time.Hour); err == nil {
+	if _, err := r.Register("demo", "http://b", "", 0, time.Hour, 0); err == nil {
 		t.Error("expected error for duplicate name")
 	}
 }
@@ -50,7 +50,7 @@ func TestRegisterDuplicateName(t *testing.T) {
 func TestRegisterInvalidNames(t *testing.T) {
 	r := NewRegistry()
 	for _, name := range []string{"-bad", "UPPER", "with space", string(rune(0x10ffff))} {
-		if _, err := r.Register(name, "http://a", "", 0, time.Hour); err == nil {
+		if _, err := r.Register(name, "http://a", "", 0, time.Hour, 0); err == nil {
 			t.Errorf("name %q: expected error, got nil", name)
 		}
 	}
@@ -59,7 +59,7 @@ func TestRegisterInvalidNames(t *testing.T) {
 func TestRegisterReservedName(t *testing.T) {
 	r := NewRegistry()
 	for _, name := range []string{"www", "api", "docs"} {
-		if _, err := r.Register(name, "http://a", "", 0, time.Hour); err == nil {
+		if _, err := r.Register(name, "http://a", "", 0, time.Hour, 0); err == nil {
 			t.Errorf("reserved name %q: expected error, got nil", name)
 		}
 	}
@@ -67,7 +67,7 @@ func TestRegisterReservedName(t *testing.T) {
 
 func TestLookupExpired(t *testing.T) {
 	r := NewRegistry()
-	s, err := r.Register("", "http://a", "", time.Millisecond, time.Hour)
+	s, err := r.Register("", "http://a", "", time.Millisecond, time.Hour, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestLookupExpired(t *testing.T) {
 
 func TestUnregister(t *testing.T) {
 	r := NewRegistry()
-	s, _ := r.Register("", "http://a", "", 0, time.Hour)
+	s, _ := r.Register("", "http://a", "", 0, time.Hour, 0)
 	if !r.Unregister(s.Name) {
 		t.Error("Unregister = false, want true")
 	}
@@ -96,8 +96,8 @@ func TestUnregister(t *testing.T) {
 
 func TestCleanup(t *testing.T) {
 	r := NewRegistry()
-	expired, _ := r.Register("", "http://a", "", time.Millisecond, time.Hour)
-	live, _ := r.Register("", "http://b", "", time.Hour, time.Hour)
+	expired, _ := r.Register("", "http://a", "", time.Millisecond, time.Hour, 0)
+	live, _ := r.Register("", "http://b", "", time.Hour, time.Hour, 0)
 	time.Sleep(5 * time.Millisecond)
 
 	removed := r.Cleanup()
@@ -113,7 +113,7 @@ func TestRandomNamesUnique(t *testing.T) {
 	r := NewRegistry()
 	seen := map[string]bool{}
 	for range 1000 {
-		s, err := r.Register("", "http://a", "", 0, time.Hour)
+		s, err := r.Register("", "http://a", "", 0, time.Hour, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

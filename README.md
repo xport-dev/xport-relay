@@ -20,6 +20,12 @@ bytes both ways.
 - HTTP/1.1-preamble data plane (`/v1/data` + public vhost routing)
 - Constant-time bearer authentication on all client-facing routes
 - Optional per-session password (HTTP Basic) on the public side
+- OAuth mode with token introspection (hosted tier): identities and
+  entitlements flow from the account server into the relay
+- Hosted-tier name policy: anonymous clients get random names only,
+  logged-in users claim custom names (per-plan limits), built-in +
+  configurable blocked-word list, reserved names persist across
+  restarts (`storage.names_file`)
 - YAML configuration with environment overrides (`XPORT_RELAY_*`)
 - Graceful shutdown, session reaping, structured logs (slog)
 

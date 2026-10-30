@@ -43,3 +43,24 @@ limits:
   max_session_ttl: 168h
   # How often expired sessions are reaped.
   cleanup_interval: 1m
+
+names:
+  # Hosted-tier name policy (enforced in oauth mode only; token mode
+  # keeps full freedom and skips all of this).
+  # Random name length for anonymous clients. Default: 20 (logged-in
+  # users keep short 5-char randoms).
+  anon_random_length: 20
+  # Extra blocked words on top of the built-in infrastructure/brand
+  # list (exact, case-insensitive). Built-in covers e.g. www, api,
+  # login, auth, billing, support, paypal, xport, admin, mail, cdn…
+  blocked: []
+  # Reserved custom-name limits. The fixed name never counts against
+  # the limit. Defaults: 3 (free+login), 10 (vanity/pro).
+  free_limit: 3
+  pro_limit: 10
+
+storage:
+  # JSON file persisting reserved names across restarts (written 0600).
+  # Empty keeps reservations in memory only — names are lost on restart.
+  # Not used in token mode.
+  names_file: ""

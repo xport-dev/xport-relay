@@ -22,6 +22,8 @@ type Config struct {
 	Auth    AuthConfig    `mapstructure:"auth"`
 	Logging LoggingConfig `mapstructure:"logging"`
 	Limits  LimitsConfig  `mapstructure:"limits"`
+	Names   NamesConfig   `mapstructure:"names"`
+	Storage StorageConfig `mapstructure:"storage"`
 }
 
 // ServerConfig controls the HTTP listener.
@@ -58,6 +60,30 @@ type AuthConfig struct {
 	AllowAnonymous bool `mapstructure:"allow_anonymous"`
 }
 
+// NamesConfig controls the hosted-tier name policy (enforced only in
+// oauth mode; token mode keeps full freedom).
+type NamesConfig struct {
+	// AnonRandomLen is the length of random names assigned to anonymous
+	// clients (default 20; logged-in users keep short 5-char randoms).
+	AnonRandomLen int `mapstructure:"anon_random_length"`
+	// Blocked lists extra blocked words on top of the built-in
+	// infrastructure/brand list (exact, case-insensitive match).
+	Blocked []string `mapstructure:"blocked"`
+	// FreeLimit caps reserved custom names for logged-in free users
+	// (default 3). The fixed name never counts against the limit.
+	FreeLimit int `mapstructure:"free_limit"`
+	// ProLimit caps reserved custom names for vanity (pro/team) users
+	// (default 10).
+	ProLimit int `mapstructure:"pro_limit"`
+}
+
+// StorageConfig controls optional on-disk persistence.
+type StorageConfig struct {
+	// NamesFile is the JSON file holding reserved names. Empty keeps
+	// reservations in memory only (lost on restart).
+	NamesFile string `mapstructure:"names_file"`
+}
+
 // LoggingConfig controls log output.
 type LoggingConfig struct {
 	Level string `mapstructure:"level"`
@@ -85,6 +111,11 @@ func Default() *Config {
 		TLS:     TLSConfig{},
 		Auth:    AuthConfig{Mode: "token", CacheTTL: 60 * time.Second},
 		Logging: LoggingConfig{Level: "info"},
+		Names: NamesConfig{
+			AnonRandomLen: 20,
+			FreeLimit:     3,
+			ProLimit:      10,
+		},
 		Limits: LimitsConfig{
 			SessionTTL:      24 * time.Hour,
 			MaxSessionTTL:   168 * time.Hour,
@@ -145,6 +176,10 @@ func viperFor() *viper.Viper {
 	v.SetDefault("auth.cache_ttl", d.Auth.CacheTTL)
 	v.SetDefault("auth.allow_anonymous", d.Auth.AllowAnonymous)
 	v.SetDefault("logging.level", d.Logging.Level)
+	v.SetDefault("names.anon_random_length", d.Names.AnonRandomLen)
+	v.SetDefault("names.free_limit", d.Names.FreeLimit)
+	v.SetDefault("names.pro_limit", d.Names.ProLimit)
+	v.SetDefault("storage.names_file", d.Storage.NamesFile)
 	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
 	v.SetDefault("limits.max_session_ttl", d.Limits.MaxSessionTTL)
 	v.SetDefault("limits.cleanup_interval", d.Limits.CleanupInterval)

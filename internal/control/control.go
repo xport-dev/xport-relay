@@ -15,6 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"xport.dev/relay/internal/auth"
+	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/session"
 )
 
@@ -35,15 +37,20 @@ type Handler struct {
 	maxTTL          time.Duration
 	registerTimeout time.Duration
 	publicBase      string
+	policy          *names.Policy
 	log             *slog.Logger
 }
 
 // New builds a Handler. publicBase is the URL template advertised to
 // clients, e.g. "https://{name}.xport.sh". Register requests asking for
-// a lifetime beyond maxTTL are rejected.
-func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, log *slog.Logger) *Handler {
+// a lifetime beyond maxTTL are rejected. policy decides name
+// entitlements; nil keeps the legacy everything-allowed behaviour.
+func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, policy *names.Policy, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
+	}
+	if policy == nil {
+		policy = &names.Policy{Store: names.NewMemStore()}
 	}
 	rt := registerTimeout
 	if rt <= 0 {
@@ -55,6 +62,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase str
 		maxTTL:          maxTTL,
 		registerTimeout: rt,
 		publicBase:      publicBase,
+		policy:          policy,
 		log:             log,
 	}
 }
@@ -138,7 +146,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ttl = d
 	}
 
-	sess, err := h.registry.Register(reg.Name, reg.Target, reg.Password, ttl, h.defaultTTL)
+	sess, err := h.register(r, reg, ttl)
 	if err != nil {
 		_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: err.Error()})
 		conn.Close(websocket.StatusPolicyViolation, "register failed")
@@ -157,6 +165,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.heartbeatLoop(ctx, conn, sess)
+}
+
+// register resolves the name entitlement through the policy (which may
+// reject, pick the user's fixed name, or shorten/lengthen the random
+// assignment) and then registers the session.
+func (h *Handler) register(r *http.Request, reg registerMsg, ttl time.Duration) (*session.Session, error) {
+	dec, err := h.policy.Decide(auth.ClaimsFrom(r.Context()), reg.Name)
+	if err != nil {
+		return nil, err
+	}
+	return h.registry.Register(dec.Name, reg.Target, reg.Password, ttl, h.defaultTTL, dec.RandomLen)
 }
 
 // heartbeatLoop answers pings with pongs and unregisters the session

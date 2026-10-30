@@ -40,18 +40,22 @@ func NewRegistry() *Registry {
 	return &Registry{sessions: map[string]*Session{}}
 }
 
-// Register creates a session. An empty name gets a random ID. ttl
-// overrides the registry default when positive.
-func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.Duration) (*Session, error) {
+// Register creates a session. An empty name gets a random ID of
+// randomLen characters (values <= 0 fall back to the legacy 5).
+// ttl overrides the registry default when positive.
+func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.Duration, randomLen int) (*Session, error) {
 	if ttl <= 0 {
 		ttl = defaultTTL
+	}
+	if randomLen <= 0 {
+		randomLen = 5
 	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	if name == "" {
-		name = r.randomNameLocked()
+		name = r.randomNameLocked(randomLen)
 	} else {
 		if err := ValidateName(name); err != nil {
 			return nil, err
@@ -128,18 +132,18 @@ func (r *Registry) Len() int {
 	return len(r.sessions)
 }
 
-// randomNameLocked generates a random 5-character Crockford base32 name.
-// Callers must hold the registry lock.
-func (r *Registry) randomNameLocked() string {
+// randomNameLocked generates a random n-character Crockford base32
+// name. Callers must hold the registry lock.
+func (r *Registry) randomNameLocked(n int) string {
 	const alphabet = "0123456789abcdefghjkmnpqrstvwxyz"
 	for {
-		buf := make([]byte, 5)
+		buf := make([]byte, n)
 		if _, err := rand.Read(buf); err != nil {
 			// crypto/rand never fails in practice; fall back to a
 			// time-derived name rather than panicking in a request path.
-			return fmt.Sprintf("t%x", time.Now().UnixNano())[:5]
+			return fmt.Sprintf("t%x", time.Now().UnixNano())[:n]
 		}
-		name := make([]byte, 5)
+		name := make([]byte, n)
 		for i, b := range buf {
 			name[i] = alphabet[int(b)%len(alphabet)]
 		}
