@@ -151,11 +151,14 @@ func (m *Manager) pipe(sess *session.Session, conn net.Conn, port int) {
 	done := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(dc, conn) // visitor → client
+		_ = dc.Close()
+		_ = conn.Close()
 		close(done)
 	}()
 	_, _ = io.Copy(conn, dc) // client → visitor
-	// Half-close semantics are protocol-specific; terminating both
-	// directions when one ends matches one-shot data connections.
+	// Whichever direction ends first closes both sides: that unblocks
+	// the surviving copy (data connections are one-shot).
 	_ = dc.Close()
+	_ = conn.Close()
 	<-done
 }
