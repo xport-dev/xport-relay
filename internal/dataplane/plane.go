@@ -109,8 +109,13 @@ func (p *Plane) PublicHandler(w http.ResponseWriter, r *http.Request) {
 	p.serve(name, sess, w, r)
 }
 
-// serve forwards one public request into a session.
+// serve forwards one public request into a session. The traffic policy
+// runs first: it may answer the request itself (deny, redirect, rate
+// limit, auth) or let it through to the client.
 func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter, r *http.Request) {
+	if sess.Policy != nil && sess.Policy.RunRequest(w, r, p.log.Warn) {
+		return
+	}
 	if !passwordOK(sess, r) {
 		p.log.Warn("session auth failed", "name", name, "remote", r.RemoteAddr)
 		w.Header().Set("WWW-Authenticate", `Basic realm="xport"`)
@@ -125,14 +130,16 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 		return
 	}
 
-	if err := serveRequest(w, r, conn); err != nil {
+	if err := serveRequest(w, r, conn, sess); err != nil {
 		p.log.Warn("tunnel error", "name", name, "err", err)
 	}
 }
 
 // serveRequest forwards one request over conn and copies the response
-// back. The connection is one-shot and closed afterwards.
-func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn) error {
+// back. The connection is one-shot and closed afterwards. The traffic
+// policy's response phase mutates the upstream response in place before
+// it reaches the client.
+func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session) error {
 	defer conn.Close()
 
 	if err := writeRequest(conn, r); err != nil {
@@ -146,6 +153,10 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn)
 		return err
 	}
 	defer resp.Body.Close()
+
+	if sess.Policy != nil {
+		sess.Policy.RunResponse(resp, r, func(string, ...any) {})
+	}
 
 	// The tunnel framing is hop-by-hop: response headers that govern
 	// connection management must not leak to the public client.

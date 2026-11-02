@@ -21,7 +21,7 @@ import (
 func newPlaneServer(t *testing.T, name string) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	if _, err := reg.Register(name, "http://localhost:3000", "", time.Hour, time.Hour, 0, ""); err != nil {
+	if _, err := reg.Register(name, "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	plane := New(reg, nil)
@@ -156,7 +156,7 @@ func TestDataUnknownSession(t *testing.T) {
 
 func TestPasswordProtectedSession(t *testing.T) {
 	reg := session.NewRegistry()
-	if _, err := reg.Register("locked", "http://localhost:3000", "s3cret", time.Hour, time.Hour, 0, ""); err != nil {
+	if _, err := reg.Register("locked", "http://localhost:3000", "s3cret", time.Hour, time.Hour, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	plane := New(reg, nil)
@@ -231,7 +231,7 @@ func TestHostLabel(t *testing.T) {
 func newDomainPlaneServer(t *testing.T, domain string) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	if _, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, domain); err != nil {
+	if _, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, domain, nil); err != nil {
 		t.Fatal(err)
 	}
 	plane := New(reg, nil)

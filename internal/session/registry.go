@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"xport.dev/relay/internal/policy"
 )
 
 // ErrNameTaken is returned when a requested name is already registered.
@@ -33,6 +35,10 @@ type Session struct {
 	// normalized lowercase, no trailing dot.
 	Domain string
 
+	// Policy is the session's traffic policy, if any. Evaluated by the
+	// data plane before (and after) tunneling.
+	Policy *policy.Policy
+
 	pending chan DataConn
 	auth    auth
 }
@@ -54,7 +60,7 @@ func NewRegistry() *Registry {
 // ttl overrides the registry default when positive. An empty domain
 // leaves the session on its regular {name}.xport.sh host; a non-empty
 // domain additionally serves that exact host (BYOD).
-func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.Duration, randomLen int, domain string) (*Session, error) {
+func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.Duration, randomLen int, domain string, pol *policy.Policy) (*Session, error) {
 	if ttl <= 0 {
 		ttl = defaultTTL
 	}
@@ -90,6 +96,7 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
 		Domain:    domain,
+		Policy:    pol,
 	}
 	s.initPending()
 	s.auth.initAuth()

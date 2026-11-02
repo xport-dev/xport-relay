@@ -19,6 +19,7 @@ import (
 	"xport.dev/relay/internal/auth"
 	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
+	"xport.dev/relay/internal/policy"
 	"xport.dev/relay/internal/session"
 )
 
@@ -93,6 +94,9 @@ type registerMsg struct {
 	// addition to the regular {name} host. Ownership is verified
 	// against the account server's verified-domain list.
 	Domain string `json:"domain"`
+	// Policy carries a traffic policy (JSON, ngrok-style). The relay
+	// compiles it at register and rejects invalid policies.
+	Policy json.RawMessage `json:"policy,omitempty"`
 }
 
 type registeredMsg struct {
@@ -199,11 +203,15 @@ func (h *Handler) register(r *http.Request, reg registerMsg, ttl time.Duration) 
 	if err != nil {
 		return nil, err
 	}
+	pol, err := policy.Parse(reg.Policy)
+	if err != nil {
+		return nil, err
+	}
 	dec, err := h.policy.Decide(auth.ClaimsFrom(r.Context()), reg.Name)
 	if err != nil {
 		return nil, err
 	}
-	return h.registry.Register(dec.Name, reg.Target, reg.Password, ttl, h.defaultTTL, dec.RandomLen, domain)
+	return h.registry.Register(dec.Name, reg.Target, reg.Password, ttl, h.defaultTTL, dec.RandomLen, domain, pol)
 }
 
 var domainFormat = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
