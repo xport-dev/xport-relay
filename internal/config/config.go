@@ -26,6 +26,20 @@ type Config struct {
 	Storage StorageConfig `mapstructure:"storage"`
 	// Internal protects the account-facing admin API (names management).
 	Internal InternalConfig `mapstructure:"internal"`
+	// Domains configures the custom-domain (BYOD) ownership source.
+	Domains DomainsConfig `mapstructure:"domains"`
+}
+
+// DomainsConfig controls custom domains (BYOD). With an empty URL the
+// relay rejects --domain registrations (feature disabled).
+type DomainsConfig struct {
+	// URL is the account server's /internal/domains endpoint the relay
+	// polls for the verified-domain list.
+	URL string `mapstructure:"url"`
+	// Token overrides the bearer token (default: internal.token).
+	Token string `mapstructure:"token"`
+	// CacheTTL is how long the fetched list is used (default 60s).
+	CacheTTL time.Duration `mapstructure:"cache_ttl"`
 }
 
 // ServerConfig controls the HTTP listener.

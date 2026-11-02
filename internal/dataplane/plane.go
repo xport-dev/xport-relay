@@ -92,15 +92,25 @@ func (p *Plane) DataHandler(w http.ResponseWriter, r *http.Request) {
 	// The connection is owned by the consumer from here on; do not close.
 }
 
-// PublicHandler serves tunneled traffic. The session name is the first
-// DNS label of the Host header.
+// PublicHandler serves tunneled traffic. A custom domain (BYOD) is
+// matched exactly against the registry; everything else routes by the
+// first DNS label of the Host header.
 func (p *Plane) PublicHandler(w http.ResponseWriter, r *http.Request) {
+	if sess, ok := p.registry.LookupDomain(r.Host); ok {
+		p.serve("domain "+sess.Domain, sess, w, r)
+		return
+	}
 	name := hostLabel(r.Host)
 	sess, ok := p.registry.Lookup(name)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
+	p.serve(name, sess, w, r)
+}
+
+// serve forwards one public request into a session.
+func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter, r *http.Request) {
 	if !passwordOK(sess, r) {
 		p.log.Warn("session auth failed", "name", name, "remote", r.RemoteAddr)
 		w.Header().Set("WWW-Authenticate", `Basic realm="xport"`)

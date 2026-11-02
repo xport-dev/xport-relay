@@ -21,7 +21,7 @@ import (
 func newPlaneServer(t *testing.T, name string) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	if _, err := reg.Register(name, "http://localhost:3000", "", time.Hour, time.Hour, 0); err != nil {
+	if _, err := reg.Register(name, "http://localhost:3000", "", time.Hour, time.Hour, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	plane := New(reg, nil)
@@ -156,7 +156,7 @@ func TestDataUnknownSession(t *testing.T) {
 
 func TestPasswordProtectedSession(t *testing.T) {
 	reg := session.NewRegistry()
-	if _, err := reg.Register("locked", "http://localhost:3000", "s3cret", time.Hour, time.Hour, 0); err != nil {
+	if _, err := reg.Register("locked", "http://localhost:3000", "s3cret", time.Hour, time.Hour, 0, ""); err != nil {
 		t.Fatal(err)
 	}
 	plane := New(reg, nil)
@@ -224,5 +224,69 @@ func TestHostLabel(t *testing.T) {
 		if got := hostLabel(in); got != want {
 			t.Errorf("hostLabel(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// newDomainPlaneServer registers a session with a custom domain.
+func newDomainPlaneServer(t *testing.T, domain string) (*httptest.Server, *session.Registry) {
+	t.Helper()
+	reg := session.NewRegistry()
+	if _, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, domain); err != nil {
+		t.Fatal(err)
+	}
+	plane := New(reg, nil)
+	mux := http.NewServeMux()
+	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, reg
+}
+
+func TestPublicHandlerRoutesCustomDomain(t *testing.T) {
+	srv, _ := newDomainPlaneServer(t, "share.acme.com")
+	fakeClient(t, srv, "demo")
+
+	req, _ := http.NewRequest("GET", srv.URL+"/hello", nil)
+	req.Host = "share.acme.com"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+func TestPublicHandlerRoutesCustomDomainWithPort(t *testing.T) {
+	srv, _ := newDomainPlaneServer(t, "share.acme.com")
+	fakeClient(t, srv, "demo")
+
+	req, _ := http.NewRequest("GET", srv.URL+"/", nil)
+	req.Host = "Share.Acme.COM.:443"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+func TestPublicHandlerUnknownDomainFallsBackToNameRouting(t *testing.T) {
+	srv, _ := newDomainPlaneServer(t, "share.acme.com")
+	fakeClient(t, srv, "demo")
+
+	req, _ := http.NewRequest("GET", srv.URL+"/", nil)
+	req.Host = "other.acme.com"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
 }

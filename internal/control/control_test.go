@@ -16,7 +16,7 @@ import (
 func newTestServer(t *testing.T) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, "https://{name}.xport.sh", nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, "https://{name}.xport.sh", nil, nil, nil)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, reg

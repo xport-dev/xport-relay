@@ -17,6 +17,7 @@ import (
 	"xport.dev/relay/internal/config"
 	"xport.dev/relay/internal/control"
 	"xport.dev/relay/internal/dataplane"
+	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/session"
 )
@@ -63,13 +64,14 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	v := validator(cfg, log)
 	store := nameStore(cfg, log)
 	policy := namePolicy(cfg, store, log)
+	domainsSource := domainSource(cfg, log)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 
 	// Client-facing API: control and data channels (authenticated).
 	api := http.NewServeMux()
-	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, policy, log))
+	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, policy, domainsSource, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/v1/", auth.Middleware(v, api))
 
@@ -102,6 +104,20 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 			MaxHeaderBytes: 1 << 20, // 1 MiB
 		},
 	}
+}
+
+// domainSource builds the BYOD ownership source: a polling web source
+// when configured, nil (feature disabled) otherwise.
+func domainSource(cfg *config.Config, log *slog.Logger) domains.Source {
+	if cfg.Domains.URL == "" {
+		log.Info("custom domains (BYOD) disabled (domains.url not set)")
+		return nil
+	}
+	token := cfg.Domains.Token
+	if token == "" {
+		token = cfg.Internal.Token
+	}
+	return domains.NewWebSource(cfg.Domains.URL, token, cfg.Domains.CacheTTL)
 }
 
 // nameStore opens the reservation store: the configured JSON file when

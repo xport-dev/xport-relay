@@ -16,7 +16,7 @@ func setLockoutParams(t *testing.T, fails int, lockout time.Duration) {
 
 func TestPasswordOKNoPassword(t *testing.T) {
 	r := NewRegistry()
-	s, _ := r.Register("open", "http://a", "", time.Hour, time.Hour, 0)
+	s, _ := r.Register("open", "http://a", "", time.Hour, time.Hour, 0, "")
 	if !s.PasswordOK("anything") {
 		t.Error("session without password must accept any password")
 	}
@@ -24,7 +24,7 @@ func TestPasswordOKNoPassword(t *testing.T) {
 
 func TestPasswordOKCorrectAndWrong(t *testing.T) {
 	r := NewRegistry()
-	s, _ := r.Register("pw", "http://a", "s3cret", time.Hour, time.Hour, 0)
+	s, _ := r.Register("pw", "http://a", "s3cret", time.Hour, time.Hour, 0, "")
 	if !s.PasswordOK("s3cret") {
 		t.Error("correct password rejected")
 	}
@@ -36,7 +36,7 @@ func TestPasswordOKCorrectAndWrong(t *testing.T) {
 func TestPasswordLockout(t *testing.T) {
 	setLockoutParams(t, 3, 150*time.Millisecond)
 	r := NewRegistry()
-	s, _ := r.Register("locked", "http://a", "s3cret", time.Hour, time.Hour, 0)
+	s, _ := r.Register("locked", "http://a", "s3cret", time.Hour, time.Hour, 0, "")
 
 	// A correct attempt resets the failure counter: 2 wrong, then right.
 	s.PasswordOK("bad1")

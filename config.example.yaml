@@ -71,3 +71,11 @@ internal:
   # the same value as XPORT_RELAY_INTERNAL_TOKEN in the web app. Empty
   # disables the endpoint entirely.
   token: ""
+
+domains:
+  # Custom domains (BYOD): the account server's /internal/domains
+  # endpoint the relay polls for the verified-domain list. Token
+  # defaults to internal.token. Empty disables custom domains.
+  url: ""
+  token: ""
+  cache_ttl: 60s

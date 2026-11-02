@@ -10,12 +10,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"xport.dev/relay/internal/auth"
+	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/session"
 )
@@ -38,6 +40,7 @@ type Handler struct {
 	registerTimeout time.Duration
 	publicBase      string
 	policy          *names.Policy
+	domains         domains.Source
 	log             *slog.Logger
 }
 
@@ -45,7 +48,9 @@ type Handler struct {
 // clients, e.g. "https://{name}.xport.sh". Register requests asking for
 // a lifetime beyond maxTTL are rejected. policy decides name
 // entitlements; nil keeps the legacy everything-allowed behaviour.
-func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, policy *names.Policy, log *slog.Logger) *Handler {
+// domains resolves custom-domain (BYOD) ownership; nil disables custom
+// domains.
+func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, policy *names.Policy, domainsSource domains.Source, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -63,6 +68,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase str
 		registerTimeout: rt,
 		publicBase:      publicBase,
 		policy:          policy,
+		domains:         domainsSource,
 		log:             log,
 	}
 }
@@ -83,6 +89,10 @@ type registerMsg struct {
 	Target   string `json:"target"`
 	Expires  string `json:"expires"`
 	Password string `json:"password"`
+	// Domain requests serving an exact custom domain (BYOD) in
+	// addition to the regular {name} host. Ownership is verified
+	// against the account server's verified-domain list.
+	Domain string `json:"domain"`
 }
 
 type registeredMsg struct {
@@ -162,10 +172,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if claims := auth.ClaimsFrom(r.Context()); claims != nil {
 		branding = claims.Branding
 	}
+	url := h.urlFor(sess.Name)
+	if sess.Domain != "" {
+		url = "https://" + sess.Domain
+	}
 	if err := writeJSON(ctx, conn, registeredMsg{
 		Type:      msgRegistered,
 		Name:      sess.Name,
-		URL:       h.urlFor(sess.Name),
+		URL:       url,
 		ExpiresAt: sess.ExpiresAt,
 		Branding:  branding,
 	}); err != nil {
@@ -178,13 +192,44 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // register resolves the name entitlement through the policy (which may
 // reject, pick the user's fixed name, or shorten/lengthen the random
-// assignment) and then registers the session.
+// assignment), verifies custom-domain ownership, and then registers
+// the session.
 func (h *Handler) register(r *http.Request, reg registerMsg, ttl time.Duration) (*session.Session, error) {
+	domain, err := h.claimDomain(auth.ClaimsFrom(r.Context()), reg.Domain)
+	if err != nil {
+		return nil, err
+	}
 	dec, err := h.policy.Decide(auth.ClaimsFrom(r.Context()), reg.Name)
 	if err != nil {
 		return nil, err
 	}
-	return h.registry.Register(dec.Name, reg.Target, reg.Password, ttl, h.defaultTTL, dec.RandomLen)
+	return h.registry.Register(dec.Name, reg.Target, reg.Password, ttl, h.defaultTTL, dec.RandomLen, domain)
+}
+
+var domainFormat = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
+
+// claimDomain validates a requested custom domain and proves the
+// authenticated client owns it. An empty request yields "". Anonymous
+// clients and relays without a domains source cannot use BYOD.
+func (h *Handler) claimDomain(claims *auth.Claims, domain string) (string, error) {
+	if domain == "" {
+		return "", nil
+	}
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if !domainFormat.MatchString(domain) {
+		return "", fmt.Errorf("invalid domain %q (e.g. share.acme.com)", domain)
+	}
+	if claims == nil || claims.Anonymous || claims.UserID == 0 {
+		return "", fmt.Errorf("custom domains require `xport login`")
+	}
+	if h.domains == nil {
+		return "", fmt.Errorf("custom domains are not available on this relay")
+	}
+	owner, ok := h.domains.Owner(domain)
+	if !ok || owner != claims.UserID {
+		return "", fmt.Errorf("domain %s is not verified for your account (add it in the dashboard first)", domain)
+	}
+	return domain, nil
 }
 
 // heartbeatLoop answers pings with pongs and unregisters the session

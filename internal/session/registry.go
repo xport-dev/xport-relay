@@ -7,12 +7,17 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
 
 // ErrNameTaken is returned when a requested name is already registered.
 var ErrNameTaken = errors.New("name already taken")
+
+// ErrDomainTaken is returned when a requested custom domain is already
+// served by another session.
+var ErrDomainTaken = errors.New("domain already in use")
 
 // ErrInvalidName is returned when a requested name has an invalid format.
 var ErrInvalidName = errors.New("invalid name")
@@ -24,32 +29,39 @@ type Session struct {
 	Password  string
 	CreatedAt time.Time
 	ExpiresAt time.Time
+	// Domain is the custom (BYOD) host this session serves, if any —
+	// normalized lowercase, no trailing dot.
+	Domain string
 
 	pending chan DataConn
 	auth    auth
 }
 
-// Registry stores sessions by name.
+// Registry stores sessions by name and by custom domain.
 type Registry struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
+	byDomain map[string]*Session
 }
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{sessions: map[string]*Session{}}
+	return &Registry{sessions: map[string]*Session{}, byDomain: map[string]*Session{}}
 }
 
 // Register creates a session. An empty name gets a random ID of
 // randomLen characters (values <= 0 fall back to the legacy 5).
-// ttl overrides the registry default when positive.
-func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.Duration, randomLen int) (*Session, error) {
+// ttl overrides the registry default when positive. An empty domain
+// leaves the session on its regular {name}.xport.sh host; a non-empty
+// domain additionally serves that exact host (BYOD).
+func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.Duration, randomLen int, domain string) (*Session, error) {
 	if ttl <= 0 {
 		ttl = defaultTTL
 	}
 	if randomLen <= 0 {
 		randomLen = 5
 	}
+	domain = normalizeDomain(domain)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -64,6 +76,11 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 			return nil, fmt.Errorf("%w: %s", ErrNameTaken, name)
 		}
 	}
+	if domain != "" {
+		if _, taken := r.byDomain[domain]; taken {
+			return nil, fmt.Errorf("%w: %s", ErrDomainTaken, domain)
+		}
+	}
 
 	now := time.Now()
 	s := &Session{
@@ -72,11 +89,21 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 		Password:  password,
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
+		Domain:    domain,
 	}
 	s.initPending()
 	s.auth.initAuth()
 	r.sessions[name] = s
+	if domain != "" {
+		r.byDomain[domain] = s
+	}
 	return s, nil
+}
+
+// normalizeDomain lowercases and trims a custom domain. Invalid values
+// are rejected by the control plane before they reach the registry.
+func normalizeDomain(d string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
 }
 
 // Lookup returns the session for name, or false if it is unknown or
@@ -91,6 +118,29 @@ func (r *Registry) Lookup(name string) (*Session, bool) {
 	if time.Now().After(s.ExpiresAt) {
 		s.DropAllData()
 		delete(r.sessions, name)
+		delete(r.byDomain, s.Domain)
+		return nil, false
+	}
+	return s, true
+}
+
+// LookupDomain returns the session serving the exact host (custom
+// domain), or false. The host may include a port.
+func (r *Registry) LookupDomain(hostport string) (*Session, bool) {
+	host := hostOnly(hostport)
+	if host == "" {
+		return nil, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.byDomain[host]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(s.ExpiresAt) {
+		s.DropAllData()
+		delete(r.sessions, s.Name)
+		delete(r.byDomain, host)
 		return nil, false
 	}
 	return s, true
@@ -106,6 +156,7 @@ func (r *Registry) Unregister(name string) bool {
 	}
 	s.DropAllData()
 	delete(r.sessions, name)
+	delete(r.byDomain, s.Domain)
 	return true
 }
 
@@ -119,6 +170,7 @@ func (r *Registry) Cleanup() []string {
 		if now.After(s.ExpiresAt) {
 			s.DropAllData()
 			delete(r.sessions, name)
+			delete(r.byDomain, s.Domain)
 			removed = append(removed, name)
 		}
 	}
@@ -151,4 +203,22 @@ func (r *Registry) randomNameLocked(n int) string {
 			return string(name)
 		}
 	}
+}
+
+// hostOnly strips a port (and brackets) from a Host header value and
+// lowercases it, mirroring the edge's normalization.
+func hostOnly(hostport string) string {
+	host := strings.ToLower(strings.TrimSpace(hostport))
+	switch {
+	case strings.HasPrefix(host, "["):
+		if i := strings.Index(host, "]"); i > -1 {
+			return strings.TrimPrefix(host[:i], "[")
+		}
+		return ""
+	case strings.Count(host, ":") > 1:
+		return "" // IPv6 literal without brackets: not a tunnel host
+	case strings.Contains(host, ":"):
+		host = host[:strings.LastIndex(host, ":")]
+	}
+	return strings.TrimSuffix(host, ".")
 }
