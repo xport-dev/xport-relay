@@ -18,7 +18,27 @@ import (
 
 // Source maps a verified domain to its owning user ID.
 type Source interface {
+	// Owner returns the owning user ID when the domain is verified
+	// exactly or covered by a verified wildcard entry: "*.acme.com"
+	// covers foo.acme.com and, multi-level, foo.bar.acme.com.
 	Owner(domain string) (userID int64, ok bool)
+}
+
+// matchOwner resolves ownership against a domain→user map: exact hit
+// first, then the wildcard patterns of every suffix.
+func matchOwner(byDomain map[string]int64, domain string) (int64, bool) {
+	domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+	if id, ok := byDomain[domain]; ok {
+		return id, true
+	}
+	labels := strings.Split(domain, ".")
+	for i := 1; i < len(labels)-1; i++ {
+		pattern := "*." + strings.Join(labels[i:], ".")
+		if id, ok := byDomain[pattern]; ok {
+			return id, true
+		}
+	}
+	return 0, false
 }
 
 // Map is a static Source (tests, development).
@@ -26,9 +46,7 @@ type Map map[string]int64
 
 // Owner implements Source.
 func (m Map) Owner(domain string) (int64, bool) {
-	id, ok := m[strings.ToLower(strings.TrimSuffix(domain, "."))]
-
-	return id, ok
+	return matchOwner(m, domain)
 }
 
 // WebSource fetches the verified domain list from the account server
@@ -68,14 +86,14 @@ func NewWebSource(url, token string, ttl time.Duration) *WebSource {
 }
 
 // Owner implements Source, refreshing the list when the cache is stale.
+// Wildcard entries ("*.acme.com") cover their whole suffix tree.
 func (s *WebSource) Owner(domain string) (int64, bool) {
 	s.refresh()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id, ok := s.byDomain[strings.ToLower(strings.TrimSuffix(domain, "."))]
 
-	return id, ok
+	return matchOwner(s.byDomain, domain)
 }
 
 // refresh fetches a new list when the cache is empty or stale. Errors

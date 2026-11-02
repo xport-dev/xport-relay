@@ -16,15 +16,17 @@ import (
 
 // Handler serves the internal names API.
 type Handler struct {
-	store names.Store
-	token string
+	store  names.Store
+	token  string
+	claims func() []string
 }
 
 // New builds a Handler. A store is always present (the relay falls back
 // to an in-memory store); token must be non-empty for the caller to
-// mount the handler at all.
-func New(store names.Store, token string) *Handler {
-	return &Handler{store: store, token: token}
+// mount the handler at all. claims returns the custom domains of live
+// sessions for the certificate manager (may be nil).
+func New(store names.Store, token string, claims func() []string) *Handler {
+	return &Handler{store: store, token: token, claims: claims}
 }
 
 // ServeHTTP authenticates and dispatches the internal API.
@@ -37,7 +39,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /names", h.list)
 	mux.HandleFunc("DELETE /names/{name}", h.release)
+	mux.HandleFunc("GET /claims", h.claimsList)
 	mux.ServeHTTP(w, r)
+}
+
+// claimsList exposes the live session domains so the account server's
+// certificate manager can issue per-host certificates for multi-level
+// wildcard claims.
+func (h *Handler) claimsList(w http.ResponseWriter, _ *http.Request) {
+	domains := []string{}
+	if h.claims != nil {
+		domains = h.claims()
+	}
+	writeJSON(w, struct {
+		Domains []string `json:"domains"`
+	}{Domains: domains})
 }
 
 func (h *Handler) authorized(r *http.Request) bool {

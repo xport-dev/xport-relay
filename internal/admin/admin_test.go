@@ -22,7 +22,7 @@ func newTestAdmin(t *testing.T) (*httptest.Server, names.Store) {
 	if err := store.Reserve(names.Entry{Name: "other", UserID: 2, Kind: names.KindCustom}); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(New(store, "secret-token"))
+	srv := httptest.NewServer(New(store, "secret-token", nil))
 	t.Cleanup(srv.Close)
 	return srv, store
 }

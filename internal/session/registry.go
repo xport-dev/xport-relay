@@ -6,6 +6,7 @@ package session
 import (
 	"crypto/rand"
 	"errors"
+	"slices"
 	"fmt"
 	"strings"
 	"sync"
@@ -189,6 +190,30 @@ func (r *Registry) Cleanup() []string {
 		}
 	}
 	return removed
+}
+
+// ClaimedDomains returns the custom domains of live sessions, sorted —
+// the account server's certificate manager turns them into certificates.
+// Expired sessions are reaped on sight like everywhere else.
+func (r *Registry) ClaimedDomains() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	var out []string
+	for name, s := range r.sessions {
+		if s.Domain == "" {
+			continue
+		}
+		if now.After(s.ExpiresAt) {
+			s.DropAllData()
+			delete(r.sessions, name)
+			delete(r.byDomain, s.Domain)
+			continue
+		}
+		out = append(out, s.Domain)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Len returns the number of live sessions (for metrics and tests).
