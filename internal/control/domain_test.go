@@ -3,6 +3,8 @@ package control
 import (
 	"context"
 	"encoding/json"
+
+	"github.com/coder/websocket"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -120,4 +122,49 @@ func TestRegisterDomainAlreadyInUse(t *testing.T) {
 	if msg["type"] != "error" || !strings.Contains(msg["error"].(string), "already in use") {
 		t.Fatalf("unexpected reply %v", msg)
 	}
+}
+
+func TestRegisterRejectsInvalidPolicy(t *testing.T) {
+	claims := &auth.Claims{Valid: true, UserID: 7, Plan: "pro"}
+	_, srv := newDomainServer(t, claims, nil)
+
+	conn := dial(t, srv)
+	writeMsg(t, conn, registerMsg{Type: "register", Policy: []byte(`{"on_http_request":[{"expressions":["1 +"],"actions":[{"type":"deny"}]}]}`)})
+
+	msg := readReply(t, conn)
+	if msg["type"] != "error" || !strings.Contains(msg["error"].(string), "rule") {
+		t.Fatalf("unexpected reply %v", msg)
+	}
+}
+
+func TestRegisterAcceptsValidPolicy(t *testing.T) {
+	claims := &auth.Claims{Valid: true, UserID: 7, Plan: "pro"}
+	reg, srv := newDomainServer(t, claims, nil)
+
+	conn := dial(t, srv)
+	writeMsg(t, conn, registerMsg{Type: "register", Name: "pol", Policy: []byte(`{"on_http_request":[{"expressions":["req.URL.Path.startsWith('/admin')"],"actions":[{"type":"deny"}]}]}`)})
+	msg := readMsg[registeredMsg](t, conn)
+	if msg.Name != "pol" {
+		t.Fatalf("name = %q", msg.Name)
+	}
+	sess, ok := reg.Lookup("pol")
+	if !ok || sess.Policy == nil || len(sess.Policy.Request) != 1 {
+		t.Fatalf("policy not attached: %v", ok)
+	}
+}
+
+// readReply reads one JSON message into a generic map.
+func readReply(t *testing.T, conn *websocket.Conn) map[string]any {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	var msg map[string]any
+	if err := json.Unmarshal(data, &msg); err != nil {
+		t.Fatal(err)
+	}
+	return msg
 }
