@@ -28,6 +28,24 @@ type Config struct {
 	Internal InternalConfig `mapstructure:"internal"`
 	// Domains configures the custom-domain (BYOD) ownership source.
 	Domains DomainsConfig `mapstructure:"domains"`
+	// TCP controls raw TCP tunnels (register mode: tcp). Disabled by
+	// default; self-hosters opt in explicitly.
+	TCP TCPConfig `mapstructure:"tcp"`
+}
+
+// TCPConfig controls raw TCP tunnels (register mode: tcp). With Enabled
+// false the relay rejects tcp registrations.
+type TCPConfig struct {
+	// Enabled turns the TCP listener pool on.
+	Enabled bool `mapstructure:"enabled"`
+	// Host is the address the TCP listeners bind (default 0.0.0.0).
+	Host string `mapstructure:"host"`
+	// PortMin / PortMax bound the pool of ports allocated per session
+	// (defaults 12000 / 12999).
+	PortMin int `mapstructure:"port_min"`
+	PortMax int `mapstructure:"port_max"`
+	// PublicHost is the host advertised to clients, e.g. tcp.xport.host.
+	PublicHost string `mapstructure:"public_host"`
 }
 
 // DomainsConfig controls custom domains (BYOD). With an empty URL the
@@ -145,6 +163,13 @@ func Default() *Config {
 			MaxSessionTTL:   168 * time.Hour,
 			CleanupInterval: time.Minute,
 		},
+		TCP: TCPConfig{
+			Enabled:    false,
+			Host:       "0.0.0.0",
+			PortMin:    12000,
+			PortMax:    12999,
+			PublicHost: "localhost",
+		},
 	}
 }
 
@@ -207,6 +232,11 @@ func viperFor() *viper.Viper {
 	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
 	v.SetDefault("limits.max_session_ttl", d.Limits.MaxSessionTTL)
 	v.SetDefault("limits.cleanup_interval", d.Limits.CleanupInterval)
+	v.SetDefault("tcp.enabled", d.TCP.Enabled)
+	v.SetDefault("tcp.host", d.TCP.Host)
+	v.SetDefault("tcp.port_min", d.TCP.PortMin)
+	v.SetDefault("tcp.port_max", d.TCP.PortMax)
+	v.SetDefault("tcp.public_host", d.TCP.PublicHost)
 	return v
 }
 

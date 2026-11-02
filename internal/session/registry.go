@@ -39,8 +39,15 @@ type Session struct {
 	// data plane before (and after) tunneling.
 	Policy *policy.Policy
 
-	pending chan DataConn
-	auth    auth
+	// Mode is the session's data-plane framing (ModeHTTP or ModeTCP).
+	// Empty means ModeHTTP.
+	Mode string
+
+	pending   chan DataConn
+	auth      auth
+	hooksMu   sync.Mutex
+	hooks     []func()
+	hooksOnce sync.Once
 }
 
 // Registry stores sessions by name and by custom domain.

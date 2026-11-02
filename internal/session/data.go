@@ -55,8 +55,10 @@ func (s *Session) initPending() {
 	s.pending = make(chan DataConn, pendingBuffer)
 }
 
-// DropAllData closes every queued data connection (session teardown).
+// DropAllData closes every queued data connection (session teardown)
+// and runs the registered close hooks exactly once.
 func (s *Session) DropAllData() {
+	s.runCloseHooks()
 	for {
 		select {
 		case c := <-s.pending:

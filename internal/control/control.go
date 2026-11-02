@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -19,8 +18,8 @@ import (
 	"xport.dev/relay/internal/auth"
 	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
-	"xport.dev/relay/internal/policy"
 	"xport.dev/relay/internal/session"
+	"xport.dev/relay/internal/tcpplane"
 )
 
 // readIdleTimeout closes the connection when no message arrives within
@@ -42,6 +41,7 @@ type Handler struct {
 	publicBase      string
 	policy          *names.Policy
 	domains         domains.Source
+	tcp             *tcpplane.Manager
 	log             *slog.Logger
 }
 
@@ -50,8 +50,8 @@ type Handler struct {
 // a lifetime beyond maxTTL are rejected. policy decides name
 // entitlements; nil keeps the legacy everything-allowed behaviour.
 // domains resolves custom-domain (BYOD) ownership; nil disables custom
-// domains.
-func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, policy *names.Policy, domainsSource domains.Source, log *slog.Logger) *Handler {
+// domains. tcp is the TCP listener pool; nil rejects tcp registrations.
+func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -70,6 +70,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase str
 		publicBase:      publicBase,
 		policy:          policy,
 		domains:         domainsSource,
+		tcp:             tcp,
 		log:             log,
 	}
 }
@@ -90,6 +91,9 @@ type registerMsg struct {
 	Target   string `json:"target"`
 	Expires  string `json:"expires"`
 	Password string `json:"password"`
+	// Mode selects the session mode: absent/"http" (default) or "tcp"
+	// (raw byte streams on a dedicated relay TCP port, RFC-0001 5.4).
+	Mode string `json:"mode,omitempty"`
 	// Domain requests serving an exact custom domain (BYOD) in
 	// addition to the regular {name} host. Ownership is verified
 	// against the account server's verified-domain list.
@@ -170,15 +174,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		conn.Close(websocket.StatusPolicyViolation, "register failed")
 		return
 	}
-	h.log.Info("session registered", "name", sess.Name, "expires_at", sess.ExpiresAt)
+
+	// A TCP session gets its listener before the reply so the advertised
+	// address is final. A failed allocation unregisters the session.
+	url := h.urlFor(sess.Name)
+	if sess.Mode == session.ModeTCP {
+		addr, err := h.tcp.Allocate(sess)
+		if err != nil {
+			h.registry.Unregister(sess.Name)
+			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: err.Error()})
+			conn.Close(websocket.StatusInternalError, "tcp allocation failed")
+			return
+		}
+		url = "tcp://" + addr
+	}
+	if sess.Domain != "" {
+		url = "https://" + sess.Domain
+	}
+	h.log.Info("session registered", "name", sess.Name, "mode", sess.Mode, "expires_at", sess.ExpiresAt)
 
 	var branding *auth.Branding
 	if claims := auth.ClaimsFrom(r.Context()); claims != nil {
 		branding = claims.Branding
-	}
-	url := h.urlFor(sess.Name)
-	if sess.Domain != "" {
-		url = "https://" + sess.Domain
 	}
 	if err := writeJSON(ctx, conn, registeredMsg{
 		Type:      msgRegistered,
@@ -192,52 +209,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.heartbeatLoop(ctx, conn, sess)
-}
-
-// register resolves the name entitlement through the policy (which may
-// reject, pick the user's fixed name, or shorten/lengthen the random
-// assignment), verifies custom-domain ownership, and then registers
-// the session.
-func (h *Handler) register(r *http.Request, reg registerMsg, ttl time.Duration) (*session.Session, error) {
-	domain, err := h.claimDomain(auth.ClaimsFrom(r.Context()), reg.Domain)
-	if err != nil {
-		return nil, err
-	}
-	pol, err := policy.Parse(reg.Policy)
-	if err != nil {
-		return nil, err
-	}
-	dec, err := h.policy.Decide(auth.ClaimsFrom(r.Context()), reg.Name)
-	if err != nil {
-		return nil, err
-	}
-	return h.registry.Register(dec.Name, reg.Target, reg.Password, ttl, h.defaultTTL, dec.RandomLen, domain, pol)
-}
-
-var domainFormat = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$`)
-
-// claimDomain validates a requested custom domain and proves the
-// authenticated client owns it. An empty request yields "". Anonymous
-// clients and relays without a domains source cannot use BYOD.
-func (h *Handler) claimDomain(claims *auth.Claims, domain string) (string, error) {
-	if domain == "" {
-		return "", nil
-	}
-	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
-	if !domainFormat.MatchString(domain) {
-		return "", fmt.Errorf("invalid domain %q (e.g. share.acme.com)", domain)
-	}
-	if claims == nil || claims.Anonymous || claims.UserID == 0 {
-		return "", fmt.Errorf("custom domains require `xport login`")
-	}
-	if h.domains == nil {
-		return "", fmt.Errorf("custom domains are not available on this relay")
-	}
-	owner, ok := h.domains.Owner(domain)
-	if !ok || owner != claims.UserID {
-		return "", fmt.Errorf("domain %s is not verified for your account (add it in the dashboard first)", domain)
-	}
-	return domain, nil
 }
 
 // heartbeatLoop answers pings with pongs and unregisters the session

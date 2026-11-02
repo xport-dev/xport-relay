@@ -114,6 +114,13 @@ func hasVanity(c *auth.Claims) bool {
 	return slices.Contains(c.Scopes, scopeVanity) || c.Plan == "pro" || c.Plan == "team"
 }
 
+// HasVanity reports whether c carries a paid (pro/team/vanity) entitlement.
+// TCP tunnels and other paid features gate on it; token-mode claims
+// (neither Anonymous nor UserID) are not entitled by design.
+func HasVanity(c *auth.Claims) bool {
+	return hasVanity(c)
+}
+
 func (p *Policy) anonRandomLen() int {
 	if p.AnonRandomLen > 0 {
 		return p.AnonRandomLen

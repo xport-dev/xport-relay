@@ -20,6 +20,7 @@ import (
 	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/session"
+	"xport.dev/relay/internal/tcpplane"
 )
 
 // Server wraps the relay's HTTP listener.
@@ -65,13 +66,17 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	store := nameStore(cfg, log)
 	policy := namePolicy(cfg, store, log)
 	domainsSource := domainSource(cfg, log)
+	tcpMgr := tcpplane.New(cfg.TCP.Enabled, cfg.TCP.Host, cfg.TCP.PortMin, cfg.TCP.PortMax, cfg.TCP.PublicHost, log)
+	if tcpMgr == nil {
+		log.Info("tcp tunnels disabled (tcp.enabled not set)")
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 
 	// Client-facing API: control and data channels (authenticated).
 	api := http.NewServeMux()
-	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, policy, domainsSource, log))
+	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, policy, domainsSource, tcpMgr, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/v1/", auth.Middleware(v, api))
 

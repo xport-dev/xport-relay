@@ -79,3 +79,18 @@ domains:
   url: ""
   token: ""
   cache_ttl: 60s
+
+tcp:
+  # Raw TCP tunnels (xport tcp): any protocol, not just web services.
+  # Each session gets one listener port from the range below; clients
+  # are advertised tcp://<public_host>:<port>. Pro/Team only on hosted
+  # relays (oauth mode); free for self-hosters (token mode).
+  # Disabled by default; the relay rejects tcp registrations otherwise.
+  enabled: false
+  # Address the TCP listeners bind.
+  host: "0.0.0.0"
+  # Port pool allocated per session.
+  port_min: 12000
+  port_max: 12999
+  # Host advertised to clients, e.g. tcp.xport.host.
+  public_host: "localhost"
