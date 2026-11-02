@@ -90,6 +90,10 @@ type registeredMsg struct {
 	Name      string    `json:"name"`
 	URL       string    `json:"url"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Branding forwards the account's white-label values so the client
+	// can render branded share pages. Absent for anonymous and
+	// token-mode clients (omitempty).
+	Branding *auth.Branding `json:"branding,omitempty"`
 }
 
 type errorMsg struct {
@@ -154,11 +158,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("session registered", "name", sess.Name, "expires_at", sess.ExpiresAt)
 
+	var branding *auth.Branding
+	if claims := auth.ClaimsFrom(r.Context()); claims != nil {
+		branding = claims.Branding
+	}
 	if err := writeJSON(ctx, conn, registeredMsg{
 		Type:      msgRegistered,
 		Name:      sess.Name,
 		URL:       h.urlFor(sess.Name),
 		ExpiresAt: sess.ExpiresAt,
+		Branding:  branding,
 	}); err != nil {
 		h.registry.Unregister(sess.Name)
 		return

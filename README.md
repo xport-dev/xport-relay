@@ -129,4 +129,6 @@ go test ./...
 
 Business Source License 1.1 — source available.
 Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
-Each version converts to the GNU Apache 2.0 four years after publication.
+Self-hosting for yourself and your organization is permitted; offering a
+competing hosted service to third parties is not. Each version converts
+to the GNU Apache 2.0 four years after publication.

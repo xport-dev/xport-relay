@@ -58,13 +58,14 @@ func NewOAuthValidator(url string, cacheTTL time.Duration) *OAuthValidator {
 // introspectResponse mirrors the JSON body returned by the account
 // server's introspection endpoint.
 type introspectResponse struct {
-	Active    bool     `json:"active"`
-	UserID    int64    `json:"user_id"`
-	Name      string   `json:"name"`
-	Email     string   `json:"email"`
-	Plan      string   `json:"plan"`
-	Scopes    []string `json:"scopes"`
-	FixedName string   `json:"fixed_name"`
+	Active    bool      `json:"active"`
+	UserID    int64     `json:"user_id"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	Plan      string    `json:"plan"`
+	Scopes    []string  `json:"scopes"`
+	FixedName string    `json:"fixed_name"`
+	Branding  *Branding `json:"branding"`
 }
 
 // Validate implements Validator.
@@ -147,5 +148,6 @@ func (ov *OAuthValidator) introspect(ctx context.Context, token string) (*Claims
 		Plan:      ir.Plan,
 		Scopes:    ir.Scopes,
 		FixedName: ir.FixedName,
+		Branding:  SanitizeBranding(ir.Branding),
 	}, nil
 }

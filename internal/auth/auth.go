@@ -23,6 +23,18 @@ type Claims struct {
 	Plan      string
 	Scopes    []string
 	FixedName string
+	// Branding carries the account's white-label values for share
+	// pages. It is nil for anonymous, free-tier and token-mode clients.
+	Branding *Branding
+}
+
+// Branding carries optional white-label values for the share pages the
+// client renders. Empty or invalid fields are dropped by SanitizeBranding
+// before the values leave the auth package.
+type Branding struct {
+	Name    string `json:"name,omitempty"`
+	LogoURL string `json:"logo_url,omitempty"`
+	Accent  string `json:"accent,omitempty"`
 }
 
 // Validator decides whether a request may reach the relay API and what
