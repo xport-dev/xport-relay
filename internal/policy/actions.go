@@ -17,6 +17,8 @@ const (
 	ActionAddHeaders    = "add_headers"
 	ActionRemoveHeaders = "remove_headers"
 	ActionLog           = "log"
+	ActionCustomResp    = "custom_response"
+	ActionURLRewrite    = "url_rewrite"
 )
 
 // action is one compiled action bound to its implementation.
@@ -37,7 +39,7 @@ type verdict struct {
 
 func compileAction(p phase, rule string, wa wireAction) (*action, error) {
 	allowed := map[phase][]string{
-		phaseRequest: {ActionDeny, ActionIPRestrict, ActionRateLimit, ActionBasicAuth, ActionRedirect, ActionAddHeaders, ActionRemoveHeaders, ActionLog},
+		phaseRequest: {ActionDeny, ActionIPRestrict, ActionRateLimit, ActionBasicAuth, ActionRedirect, ActionAddHeaders, ActionRemoveHeaders, ActionLog, ActionCustomResp, ActionURLRewrite},
 		phaseResponse: {ActionAddHeaders, ActionRemoveHeaders, ActionLog, ActionDeny},
 	}
 	ok := false
@@ -70,6 +72,10 @@ func compileAction(p phase, rule string, wa wireAction) (*action, error) {
 		a.run, err = removeHeadersAction(wa.Config)
 	case ActionLog:
 		a.run = logAction(wa.Config)
+	case ActionCustomResp:
+		a.run, err = customResponseAction(wa.Config)
+	case ActionURLRewrite:
+		a.run, err = urlRewriteAction(wa.Config)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("rule %q action %q: %w", rule, wa.Type, err)

@@ -19,6 +19,7 @@ func (p *Policy) RunRequest(w http.ResponseWriter, r *http.Request, logf func(st
 		clientIP:   ClientIP(r),
 		reqHeader:  r.Header,
 		respHeader: w.Header(),
+		reqURL:     r.URL,
 		logf:       logf,
 	}
 	for i := range p.Request {

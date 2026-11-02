@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"net/url"
 )
 
 // execContext carries everything an action needs at request time.
@@ -14,6 +15,7 @@ type execContext struct {
 	clientIP   string
 	reqHeader  http.Header
 	respHeader http.Header
+	reqURL     *url.URL // request phase only (url_rewrite)
 	logf       func(string, ...any)
 }
 
