@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"xport.dev/relay/internal/policy"
 	"xport.dev/relay/internal/session"
 	"xport.dev/relay/internal/wsio"
 )
@@ -146,7 +147,6 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 		http.Error(w, "client unreachable", http.StatusBadGateway)
 		return err
 	}
-
 	resp, err := http.ReadResponse(bufio.NewReader(conn), r)
 	if err != nil {
 		http.Error(w, "client did not answer", http.StatusBadGateway)
@@ -170,7 +170,13 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 }
 
 // writeRequest serializes r as an HTTP/1.1 request with Connection:
-// close, so the target answers with a self-terminating response.
+// close, so the target answers with a self-terminating response. The
+// resolved visitor IP (CF-Connecting-IP, else first X-Forwarded-For,
+// else the peer — see policy.ClientIP) is written as X-Real-IP and
+// X-Forwarded-For so the target can see who is actually visiting;
+// without it every tunneled request would look like localhost. This
+// trusts the edge: self-hosters without a sanitizing edge must treat
+// incoming X-Forwarded-For as spoofable, same as any reverse proxy.
 func writeRequest(conn session.DataConn, r *http.Request) error {
 	out := &http.Request{
 		Method: r.Method,
@@ -182,6 +188,9 @@ func writeRequest(conn session.DataConn, r *http.Request) error {
 		Close:  true,
 	}
 	out.Header.Set("Connection", "close")
+	visitorIP := policy.ClientIP(r)
+	out.Header.Set("X-Real-IP", visitorIP)
+	out.Header.Set("X-Forwarded-For", visitorIP)
 	out.RequestURI = ""
 
 	bw := bufio.NewWriter(conn)
