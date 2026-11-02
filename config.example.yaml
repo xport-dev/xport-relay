@@ -94,3 +94,13 @@ tcp:
   port_max: 12999
   # Host advertised to clients, e.g. tcp.xport.host.
   public_host: "localhost"
+
+report:
+  # Session reporting to the account server: the relay periodically
+  # diffs live sessions and posts started/ended batches (powers the
+  # dashboard share overview + history). Token defaults to
+  # internal.token. Empty url disables reporting.
+  url: ""
+  token: ""
+  interval: 60s
+  flush_every: 5s

@@ -196,6 +196,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var branding *auth.Branding
 	if claims := auth.ClaimsFrom(r.Context()); claims != nil {
 		branding = claims.Branding
+		sess.UserID = claims.UserID // session reporting keys shares by owner
 	}
 	if err := writeJSON(ctx, conn, registeredMsg{
 		Type:      msgRegistered,

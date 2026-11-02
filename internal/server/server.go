@@ -19,6 +19,7 @@ import (
 	"xport.dev/relay/internal/dataplane"
 	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
+	"xport.dev/relay/internal/report"
 	"xport.dev/relay/internal/session"
 	"xport.dev/relay/internal/tcpplane"
 )
@@ -31,6 +32,7 @@ type Server struct {
 	mu       sync.Mutex // guards ln (set once listening, read by Addr)
 	ln       net.Listener
 	registry *session.Registry
+	reporter *report.Reporter
 }
 
 // validator builds the auth.Validator matching the configured mode.
@@ -62,6 +64,20 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	}
 	registry := session.NewRegistry()
 	plane := dataplane.New(registry, log)
+	reportToken := cfg.Report.Token
+	if reportToken == "" {
+		reportToken = cfg.Internal.Token
+	}
+	reporter := report.New(registry, cfg.Report.URL, reportToken, cfg.Server.PublicBase, cfg.TCP.PublicHost, log)
+	if cfg.Report.URL == "" {
+		log.Info("session reporting disabled (report.url not set)")
+	}
+	if cfg.Report.Interval > 0 {
+		reporter.Interval = cfg.Report.Interval
+	}
+	if cfg.Report.FlushEvery > 0 {
+		reporter.FlushEvery = cfg.Report.FlushEvery
+	}
 	v := validator(cfg, log)
 	store := nameStore(cfg, log)
 	policy := namePolicy(cfg, store, log)
@@ -95,6 +111,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		cfg:      cfg,
 		log:      log,
 		registry: registry,
+		reporter: reporter,
 		srv: &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -189,6 +206,8 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 	stopCleanup := s.startCleanup(ctx)
 	defer stopCleanup()
+
+	go s.reporter.Run(ctx)
 
 	errCh := make(chan error, 1)
 	go func() {

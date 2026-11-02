@@ -44,6 +44,13 @@ type Session struct {
 	// Empty means ModeHTTP.
 	Mode string
 
+	// UserID is the owning account (0 for anonymous and token mode).
+	// Set by the control plane after registration.
+	UserID int64
+
+	// TCPPort is the allocated public TCP port for TCP sessions (0 = n/a).
+	TCPPort int
+
 	pending   chan DataConn
 	auth      auth
 	hooksMu   sync.Mutex

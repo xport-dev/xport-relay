@@ -31,6 +31,23 @@ type Config struct {
 	// TCP controls raw TCP tunnels (register mode: tcp). Disabled by
 	// default; self-hosters opt in explicitly.
 	TCP TCPConfig `mapstructure:"tcp"`
+	// Report controls session reporting to the account server
+	// (dashboard share overview/history). Disabled with an empty URL.
+	Report ReportConfig `mapstructure:"report"`
+}
+
+// ReportConfig controls session reporting. The reporter diffs the live
+// sessions periodically and posts started/ended batches; with an empty
+// URL it is inert (self-hosters opt out).
+type ReportConfig struct {
+	// URL is the account server's /internal/sessions endpoint.
+	URL string `mapstructure:"url"`
+	// Token authenticates the batches (default: internal.token).
+	Token string `mapstructure:"token"`
+	// Interval is the diff cadence (default 60s).
+	Interval time.Duration `mapstructure:"interval"`
+	// FlushEvery is the batch flush cadence (default 5s).
+	FlushEvery time.Duration `mapstructure:"flush_every"`
 }
 
 // TCPConfig controls raw TCP tunnels (register mode: tcp). With Enabled
@@ -170,6 +187,10 @@ func Default() *Config {
 			PortMax:    12999,
 			PublicHost: "localhost",
 		},
+		Report: ReportConfig{
+			Interval:   time.Minute,
+			FlushEvery: 5 * time.Second,
+		},
 	}
 }
 
@@ -237,6 +258,10 @@ func viperFor() *viper.Viper {
 	v.SetDefault("tcp.port_min", d.TCP.PortMin)
 	v.SetDefault("tcp.port_max", d.TCP.PortMax)
 	v.SetDefault("tcp.public_host", d.TCP.PublicHost)
+	v.SetDefault("report.url", d.Report.URL)
+	v.SetDefault("report.token", d.Report.Token)
+	v.SetDefault("report.interval", d.Report.Interval)
+	v.SetDefault("report.flush_every", d.Report.FlushEvery)
 	return v
 }
 

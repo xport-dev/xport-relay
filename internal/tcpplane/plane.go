@@ -86,6 +86,7 @@ func (m *Manager) Allocate(sess *session.Session) (string, error) {
 	m.active[port] = ln
 	m.mu.Unlock()
 
+	sess.TCPPort = port // session reporting advertises the public address
 	sess.OnClose(func() { m.release(port) })
 	go m.acceptLoop(sess, ln, port)
 	return net.JoinHostPort(m.publicHost, fmt.Sprint(port)), nil
