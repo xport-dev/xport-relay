@@ -64,3 +64,10 @@ storage:
   # Empty keeps reservations in memory only — names are lost on restart.
   # Not used in token mode.
   names_file: ""
+
+internal:
+  # Shared bearer token for the account website's internal API (names
+  # list/release at /internal/v1/). Generate a long random value and set
+  # the same value as XPORT_RELAY_INTERNAL_TOKEN in the web app. Empty
+  # disables the endpoint entirely.
+  token: ""

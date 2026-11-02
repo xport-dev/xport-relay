@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"xport.dev/relay/internal/admin"
 	"xport.dev/relay/internal/auth"
 	"xport.dev/relay/internal/config"
 	"xport.dev/relay/internal/control"
@@ -60,7 +61,8 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	registry := session.NewRegistry()
 	plane := dataplane.New(registry, log)
 	v := validator(cfg, log)
-	policy := namePolicy(cfg, log)
+	store := nameStore(cfg, log)
+	policy := namePolicy(cfg, store, log)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
@@ -70,6 +72,14 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, policy, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/v1/", auth.Middleware(v, api))
+
+	// Internal API for the account website (names management). Mounted
+	// only when the shared token is configured; unreachable otherwise.
+	if cfg.Internal.Token != "" {
+		mux.Handle("/internal/v1/", http.StripPrefix("/internal/v1", admin.New(store, cfg.Internal.Token)))
+	} else {
+		log.Info("internal API disabled (internal.token not set)")
+	}
 
 	// Everything else is public tunneled traffic.
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
@@ -94,21 +104,26 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	}
 }
 
-// namePolicy builds the hosted-tier name policy. Token mode (no
-// identities) uses the same code path but opts out of enforcement;
-// a missing names file falls back to an in-memory store so the relay
-// always starts.
-func namePolicy(cfg *config.Config, log *slog.Logger) *names.Policy {
-	store := names.Store(names.NewMemStore())
-	if cfg.Storage.NamesFile != "" {
-		fs, err := names.OpenFile(cfg.Storage.NamesFile)
-		if err != nil {
-			log.Error("names file unusable, falling back to in-memory reservations", "path", cfg.Storage.NamesFile, "err", err)
-		} else {
-			store = fs
-			log.Info("name reservations persisted", "path", cfg.Storage.NamesFile)
-		}
+// nameStore opens the reservation store: the configured JSON file when
+// set, an in-memory store otherwise. A missing or unreadable names file
+// falls back to memory so the relay always starts.
+func nameStore(cfg *config.Config, log *slog.Logger) names.Store {
+	if cfg.Storage.NamesFile == "" {
+		return names.NewMemStore()
 	}
+	fs, err := names.OpenFile(cfg.Storage.NamesFile)
+	if err != nil {
+		log.Error("names file unusable, falling back to in-memory reservations", "path", cfg.Storage.NamesFile, "err", err)
+		return names.NewMemStore()
+	}
+	log.Info("name reservations persisted", "path", cfg.Storage.NamesFile)
+	return fs
+}
+
+// namePolicy builds the hosted-tier name policy on top of store. Token
+// mode (no identities) uses the same code path but opts out of
+// enforcement.
+func namePolicy(cfg *config.Config, store names.Store, log *slog.Logger) *names.Policy {
 	if cfg.Auth.Mode == "oauth" {
 		log.Info("name policy enforced", "anon_random_length", cfg.Names.AnonRandomLen, "free_limit", cfg.Names.FreeLimit, "pro_limit", cfg.Names.ProLimit, "extra_blocked", len(cfg.Names.Blocked))
 	}

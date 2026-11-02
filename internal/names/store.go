@@ -30,6 +30,13 @@ type Store interface {
 	// CountFor returns how many names userID currently holds (fixed
 	// and custom together).
 	CountFor(userID int64) int
+	// ListFor returns all reservations held by userID, sorted by name
+	// for deterministic output.
+	ListFor(userID int64) []Entry
+	// Release removes name when it belongs to userID and reports the
+	// removed entry. It reports false when the name is not reserved
+	// by that user.
+	Release(name string, userID int64) (Entry, bool, error)
 	// Close flushes pending writes and releases resources.
 	Close() error
 }

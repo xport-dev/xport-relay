@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 )
 
@@ -49,7 +50,42 @@ func (s *MemStore) CountFor(userID int64) int {
 	return len(s.byID[userID])
 }
 
+func (s *MemStore) ListFor(userID int64) []Entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sortEntries(s.byID[userID])
+}
+
+func (s *MemStore) Release(name string, userID int64) (Entry, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.byID[userID][name]
+	if !ok {
+		return Entry{}, false, nil
+	}
+	delete(s.byID[userID], name)
+	return e, true, nil
+}
+
 func (s *MemStore) Close() error { return nil }
+
+// sortEntries returns the map's values ordered by name. A nil map is
+// fine — the result is simply empty.
+func sortEntries(m map[string]Entry) []Entry {
+	if len(m) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(m))
+	for n := range m {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	out := make([]Entry, 0, len(names))
+	for _, n := range names {
+		out = append(out, m[n])
+	}
+	return out
+}
 
 // FileStore persists reservations as JSON with atomic rewrites. The
 // file is created on first reserve; it is written owner-readable only
@@ -108,6 +144,32 @@ func (s *FileStore) CountFor(userID int64) int {
 		}
 	}
 	return n
+}
+
+func (s *FileStore) ListFor(userID int64) []Entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := map[string]Entry{}
+	for _, e := range s.byName {
+		if e.UserID == userID {
+			m[e.Name] = e
+		}
+	}
+	return sortEntries(m)
+}
+
+func (s *FileStore) Release(name string, userID int64) (Entry, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.byName[name]
+	if !ok || e.UserID != userID {
+		return Entry{}, false, nil
+	}
+	delete(s.byName, name)
+	if err := s.persistLocked(); err != nil {
+		return Entry{}, false, err
+	}
+	return e, true, nil
 }
 
 func (s *FileStore) Close() error { return nil }

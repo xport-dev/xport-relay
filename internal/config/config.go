@@ -24,6 +24,8 @@ type Config struct {
 	Limits  LimitsConfig  `mapstructure:"limits"`
 	Names   NamesConfig   `mapstructure:"names"`
 	Storage StorageConfig `mapstructure:"storage"`
+	// Internal protects the account-facing admin API (names management).
+	Internal InternalConfig `mapstructure:"internal"`
 }
 
 // ServerConfig controls the HTTP listener.
@@ -87,6 +89,14 @@ type StorageConfig struct {
 // LoggingConfig controls log output.
 type LoggingConfig struct {
 	Level string `mapstructure:"level"`
+}
+
+// InternalConfig controls the account-facing admin API. With an empty
+// token the endpoint is not mounted at all.
+type InternalConfig struct {
+	// Token authenticates the account website (names list/release).
+	// Generate a long random value; it is a bearer secret.
+	Token string `mapstructure:"token"`
 }
 
 // LimitsConfig controls session lifetimes and housekeeping.
