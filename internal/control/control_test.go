@@ -162,18 +162,36 @@ func registerExpires(t *testing.T, srv *httptest.Server, expires string) bool {
 }
 
 func TestTierCapsAnon(t *testing.T) {
-	srv, _ := newPlanTestServer(t, nil) // anonymous
-	if !registerExpires(t, srv, "3h") {
-		t.Error("anon 3h below cap must register")
+	// Both anonymous shapes: no claims at all (token mode) and the
+	// introspected production shape {Anonymous: true, Plan: "free"}.
+	shapes := map[string]*auth.Claims{
+		"no-claims":    nil,
+		"introspected": {Valid: true, Anonymous: true, Plan: "free"},
 	}
-	if !registerExpires(t, srv, "4h") {
-		t.Error("anon 4h at cap must register")
+	for name, claims := range shapes {
+		srv, _ := newPlanTestServer(t, claims)
+		if !registerExpires(t, srv, "3h") {
+			t.Errorf("%s: 3h below cap must register", name)
+		}
+		if !registerExpires(t, srv, "4h") {
+			t.Errorf("%s: 4h at cap must register", name)
+		}
+		if registerExpires(t, srv, "5h") {
+			t.Errorf("%s: 5h above cap must be rejected", name)
+		}
+		if registerExpires(t, srv, "24h") {
+			t.Errorf("%s: 24h far above cap must be rejected", name)
+		}
 	}
+}
+
+func TestTierCapsUnknownPlan(t *testing.T) {
+	srv, _ := newPlanTestServer(t, &auth.Claims{Valid: true, Plan: "mystery"})
 	if registerExpires(t, srv, "5h") {
-		t.Error("anon 5h above cap must be rejected")
+		t.Error("unknown plan must fall back to the anonymous cap")
 	}
-	if registerExpires(t, srv, "24h") {
-		t.Error("anon 24h far above cap must be rejected")
+	if !registerExpires(t, srv, "3h") {
+		t.Error("unknown plan below the anon cap must register")
 	}
 }
 

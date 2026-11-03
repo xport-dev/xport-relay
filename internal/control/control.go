@@ -49,30 +49,33 @@ type Handler struct {
 }
 
 // capFor returns the maximum allowed session lifetime for the client's
-// tier: anonymous sessions get anonMaxTTL, the free plan gets
-// freeMaxTTL, pro/team get the full maxTTL, and enterprise carries no
-// cap at all (0). Non-positive tier caps fall back to maxTTL so a
-// misconfiguration cannot make a tier unusable.
+// tier. Anonymous clients — either no claims at all (token mode) or
+// the introspected shape {Anonymous: true, Plan: "free"} — get
+// anonMaxTTL; the registered free plan gets freeMaxTTL; pro/team get
+// the full maxTTL, and enterprise carries no cap at all (0). Unknown
+// plans fall back to the anonymous cap, the most restrictive setting.
+// Non-positive tier caps fall back to maxTTL so a misconfiguration
+// cannot make a tier unusable.
 func (h *Handler) capFor(claims *auth.Claims) time.Duration {
-	plan := "anon"
-	if claims != nil && claims.Plan != "" {
-		plan = claims.Plan
+	fallback := func(v time.Duration) time.Duration {
+		if v > 0 {
+			return v
+		}
+		return h.maxTTL
 	}
-	switch plan {
+	if claims == nil || claims.Anonymous {
+		return fallback(h.anonMaxTTL)
+	}
+	switch claims.Plan {
 	case "enterprise":
 		return 0
 	case "pro", "team":
 		return h.maxTTL
 	case "free":
-		if h.freeMaxTTL > 0 {
-			return h.freeMaxTTL
-		}
-	default: // anonymous and unknown plans
-		if h.anonMaxTTL > 0 {
-			return h.anonMaxTTL
-		}
+		return fallback(h.freeMaxTTL)
+	default:
+		return fallback(h.anonMaxTTL)
 	}
-	return h.maxTTL
 }
 
 // New builds a Handler. publicBase is the URL template advertised to
