@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://cdn.xport.dev/logo/xport_logo_w.png">
-  <img alt="xPort logo" src="https://cdn.xport.dev/logo/xport_logo.png" width="420">
+  <img alt="xPort logo" src="https://cdn.xport.dev/logo/xport_logo.png" height="60">
 </picture>
 
 # xPort Relay
