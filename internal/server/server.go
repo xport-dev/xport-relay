@@ -92,7 +92,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 
 	// Client-facing API: control and data channels (authenticated).
 	api := http.NewServeMux()
-	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Server.PublicBase, cfg.Server.FreeBase, policy, domainsSource, tcpMgr, log))
+	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Limits.FreeMaxSessionTTL, cfg.Server.PublicBase, cfg.Server.FreeBase, policy, domainsSource, tcpMgr, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/v1/", auth.Middleware(v, api))
 

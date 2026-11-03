@@ -37,6 +37,7 @@ type Handler struct {
 	registry        *session.Registry
 	defaultTTL      time.Duration
 	maxTTL          time.Duration
+	freeMaxTTL      time.Duration
 	registerTimeout time.Duration
 	publicBase      string
 	freeBase        string
@@ -50,11 +51,13 @@ type Handler struct {
 // clients, e.g. "https://{name}.xport.sh"; freeBase (may be empty)
 // serves anonymous and free-tier sessions on a separate domain, e.g.
 // "https://{name}.xport.free". Register requests asking for a lifetime
-// beyond maxTTL are rejected. policy decides name entitlements; nil
-// keeps the legacy everything-allowed behaviour. domains resolves
-// custom-domain (BYOD) ownership; nil disables custom domains. tcp is
-// the TCP listener pool; nil rejects tcp registrations.
-func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
+// beyond maxTTL are rejected; anonymous and free-plan clients are
+// capped at freeMaxTTL (values <= 0 or >= maxTTL disable the stricter
+// cap). policy decides name entitlements; nil keeps the legacy
+// everything-allowed behaviour. domains resolves custom-domain (BYOD)
+// ownership; nil disables custom domains. tcp is the TCP listener
+// pool; nil rejects tcp registrations.
+func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -69,6 +72,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase, fr
 		registry:        reg,
 		defaultTTL:      defaultTTL,
 		maxTTL:          maxTTL,
+		freeMaxTTL:      freeMaxTTL,
 		registerTimeout: rt,
 		publicBase:      publicBase,
 		freeBase:        freeBase,
@@ -164,8 +168,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			conn.Close(websocket.StatusPolicyViolation, "invalid expires")
 			return
 		}
-		if d > h.maxTTL {
-			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: fmt.Sprintf(`"expires" exceeds the maximum allowed lifetime of %s`, h.maxTTL)})
+		// Paid plans (pro, team) may use the full maxTTL; anonymous and
+		// free-plan sessions are capped at freeMaxTTL.
+		cap := h.maxTTL
+		if claims := auth.ClaimsFrom(ctx); claims == nil || (claims.Plan != "pro" && claims.Plan != "team") {
+			if h.freeMaxTTL > 0 && h.freeMaxTTL < cap {
+				cap = h.freeMaxTTL
+			}
+		}
+		if d > cap {
+			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: fmt.Sprintf(`"expires" exceeds the maximum allowed lifetime of %s`, cap)})
 			conn.Close(websocket.StatusPolicyViolation, "expires too long")
 			return
 		}

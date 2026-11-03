@@ -19,7 +19,7 @@ import (
 func wildcardServer(t *testing.T, src domains.Source, claims *auth.Claims) *httptest.Server {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, src, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, src, nil, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))
 	}))
