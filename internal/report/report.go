@@ -39,8 +39,8 @@ type Event struct {
 type Reporter struct {
 	URL        string
 	Token      string
-	PublicBase string // "{name}" URL template for HTTP sessions
-	TCPHost    string // advertised host for TCP sessions
+	PublicBase string        // "{name}" URL template for HTTP sessions
+	TCPHost    string        // advertised host for TCP sessions
 	Interval   time.Duration // diff cadence (defaults to 60s)
 	FlushEvery time.Duration // batch flush cadence (defaults to 5s)
 

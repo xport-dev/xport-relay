@@ -6,8 +6,8 @@ package session
 import (
 	"crypto/rand"
 	"errors"
-	"slices"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
