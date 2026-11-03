@@ -6,9 +6,8 @@
 //	<out>/<tag>/xport-relay-linux-<arch>, checksums.txt
 //	<out>/latest/   (same files)
 //	<out>/version.json
-//	<out>/install.sh
 //
-//	go run ./tools/releaselayout -dist dist -out dist/publish -base https://install.xport.sh
+//	go run ./tools/releaselayout -dist dist -out dist/publish -base https://releases.internal.example
 //
 // scripts/publish-r2.sh uploads the result; nothing here touches the network.
 package main
@@ -44,13 +43,12 @@ type manifest struct {
 	Name       string            `json:"name"`
 	Version    string            `json:"version"`
 	ReleasedAt time.Time         `json:"released_at"`
-	Install    string            `json:"install"`
 	Platforms  map[string]string `json:"platforms"`
 	Latest     map[string]string `json:"latest"`
 }
 
 type options struct {
-	dist, out, base, scripts string
+	dist, out, base          string
 }
 
 func layout(o options) (*manifest, error) {
@@ -66,7 +64,6 @@ func layout(o options) (*manifest, error) {
 	m := &manifest{
 		Name: meta.ProjectName, Version: meta.Tag,
 		ReleasedAt: meta.Date.UTC().Truncate(time.Second),
-		Install:    "curl -fsSL " + base + "/install.sh | sh",
 		Platforms:  map[string]string{}, Latest: map[string]string{},
 	}
 	files := map[string]string{} // published name → local path
@@ -92,9 +89,6 @@ func layout(o options) (*manifest, error) {
 				return nil, err
 			}
 		}
-	}
-	if err := copyFile(filepath.Join(o.scripts, "install.sh"), filepath.Join(o.out, "install.sh")); err != nil {
-		return nil, err
 	}
 	raw, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
@@ -139,8 +133,7 @@ func run(args []string) error {
 	var o options
 	fs.StringVar(&o.dist, "dist", "dist", "GoReleaser dist directory")
 	fs.StringVar(&o.out, "out", "dist/publish", "output directory (bucket root)")
-	fs.StringVar(&o.base, "base", "https://install.xport.sh", "public base URL of the bucket")
-	fs.StringVar(&o.scripts, "scripts", "scripts", "directory holding install.sh")
+	fs.StringVar(&o.base, "base", "", "public base URL of the bucket")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

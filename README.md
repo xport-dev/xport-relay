@@ -31,17 +31,14 @@ bytes both ways.
 
 ## Self-host quickstart
 
-Install the latest release on Linux:
-
-```bash
-curl -fsSL https://install.xport.sh/install.sh | sh
-```
-
-Or build from source (Go 1.27+):
+Build from source (Go 1.27+):
 
 ```bash
 go build -o relay ./cmd/relay
 ```
+
+Or run the pinned release image from GHCR (below) — there is
+intentionally no `curl | sh` installer for server components.
 
 Configure via `/etc/xport/relay.yaml` (see `config.example.yaml`; override
 the directory with `XPORT_RELAY_CONFIG_DIR`) or entirely via environment
@@ -111,13 +108,15 @@ Push a tag to publish:
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-`.github/workflows/release.yml` builds with GoReleaser and uploads the
-binaries, `version.json` and `install.sh` to the `xport-relay-installer`
-R2 bucket. Required GitHub secrets: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY`,
-`R2_SECRET_ACCESS_KEY`; variable: `R2_BASE_URL` (public bucket URL,
-e.g. `https://install.xport.sh`). The GHCR image push uses
-`GITHUB_TOKEN` automatically — no extra secret. A published version is
-immutable — re-publishing the same tag fails on purpose.
+`.github/workflows/release.yml` builds with GoReleaser, publishes a
+GitHub release plus a multi-arch GHCR image, and uploads the binaries
+and `version.json` to the `xport-relay-installer` R2 bucket — the
+operator's own update channel for the hosted fleet (self-hosters use
+the GH release or the image). Required GitHub secrets: `R2_ACCOUNT_ID`,
+`R2_ACCESS_KEY`, `R2_SECRET_ACCESS_KEY`; variable: `R2_BASE_URL`
+(public bucket URL). The GHCR image push uses `GITHUB_TOKEN`
+automatically — no extra secret. A published version is immutable —
+re-publishing the same tag fails on purpose.
 
 ## Test
 
