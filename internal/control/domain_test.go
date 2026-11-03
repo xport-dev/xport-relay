@@ -18,7 +18,7 @@ import (
 func newDomainServer(t *testing.T, claims *auth.Claims, src domains.Source) (*session.Registry, *httptest.Server) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, src, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, src, nil, nil)
 	srv := httptest.NewServer(auth.Middleware(&fakeValidator{claims: claims}, h))
 	t.Cleanup(srv.Close)
 	return reg, srv

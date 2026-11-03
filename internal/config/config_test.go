@@ -38,6 +38,9 @@ func TestLoadDefaultsWhenNoFile(t *testing.T) {
 	if cfg.Limits.AnonMaxSessionTTL != 4*time.Hour {
 		t.Errorf("Limits.AnonMaxSessionTTL = %v, want 4h", cfg.Limits.AnonMaxSessionTTL)
 	}
+	if cfg.Limits.EnterpriseMaxSessionTTL != 8760*time.Hour {
+		t.Errorf("Limits.EnterpriseMaxSessionTTL = %v, want 8760h (365 days)", cfg.Limits.EnterpriseMaxSessionTTL)
+	}
 }
 
 func TestLoadFile(t *testing.T) {

@@ -34,28 +34,30 @@ var registerTimeout = 30 * time.Second
 
 // Handler serves the control WebSocket endpoint.
 type Handler struct {
-	registry        *session.Registry
-	defaultTTL      time.Duration
-	maxTTL          time.Duration
-	freeMaxTTL      time.Duration
-	anonMaxTTL      time.Duration
-	registerTimeout time.Duration
-	publicBase      string
-	freeBase        string
-	policy          *names.Policy
-	domains         domains.Source
-	tcp             *tcpplane.Manager
-	log             *slog.Logger
+	registry         *session.Registry
+	defaultTTL       time.Duration
+	maxTTL           time.Duration
+	freeMaxTTL       time.Duration
+	enterpriseMaxTTL time.Duration
+	anonMaxTTL       time.Duration
+	registerTimeout  time.Duration
+	publicBase       string
+	freeBase         string
+	policy           *names.Policy
+	domains          domains.Source
+	tcp              *tcpplane.Manager
+	log              *slog.Logger
 }
 
 // capFor returns the maximum allowed session lifetime for the client's
 // tier. Anonymous clients — either no claims at all (token mode) or
 // the introspected shape {Anonymous: true, Plan: "free"} — get
 // anonMaxTTL; the registered free plan gets freeMaxTTL; pro/team get
-// the full maxTTL, and enterprise carries no cap at all (0). Unknown
-// plans fall back to the anonymous cap, the most restrictive setting.
-// Non-positive tier caps fall back to maxTTL so a misconfiguration
-// cannot make a tier unusable.
+// the full maxTTL; enterprise gets enterpriseMaxTTL (one year by
+// default, <= 0 removes the cap entirely). Unknown plans fall back to
+// the anonymous cap, the most restrictive setting. Non-positive tier
+// caps fall back to maxTTL so a misconfiguration cannot make a tier
+// unusable.
 func (h *Handler) capFor(claims *auth.Claims) time.Duration {
 	fallback := func(v time.Duration) time.Duration {
 		if v > 0 {
@@ -68,6 +70,9 @@ func (h *Handler) capFor(claims *auth.Claims) time.Duration {
 	}
 	switch claims.Plan {
 	case "enterprise":
+		if h.enterpriseMaxTTL > 0 {
+			return h.enterpriseMaxTTL
+		}
 		return 0
 	case "pro", "team":
 		return h.maxTTL
@@ -83,12 +88,13 @@ func (h *Handler) capFor(claims *auth.Claims) time.Duration {
 // serves anonymous and free-tier sessions on a separate domain, e.g.
 // "https://{name}.xport.free". Session lifetimes are capped per tier
 // (see capFor); non-positive tier caps fall back to maxTTL, and
-// maxTTL itself is the pro/team ceiling. policy decides name
-// entitlements; nil keeps the legacy everything-allowed behaviour.
-// domains resolves custom-domain (BYOD) ownership; nil disables
-// custom domains. tcp is the TCP listener pool; nil rejects tcp
-// registrations.
-func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
+// maxTTL itself is the pro/team ceiling; enterprise gets
+// enterpriseMaxTTL (<= 0 removes the cap entirely). policy decides
+// name entitlements; nil keeps the legacy everything-allowed
+// behaviour. domains resolves custom-domain (BYOD) ownership; nil
+// disables custom domains. tcp is the TCP listener pool; nil rejects
+// tcp registrations.
+func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL, enterpriseMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -100,18 +106,19 @@ func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL time.
 		rt = 30 * time.Second
 	}
 	return &Handler{
-		registry:        reg,
-		defaultTTL:      defaultTTL,
-		maxTTL:          maxTTL,
-		freeMaxTTL:      freeMaxTTL,
-		anonMaxTTL:      anonMaxTTL,
-		registerTimeout: rt,
-		publicBase:      publicBase,
-		freeBase:        freeBase,
-		policy:          policy,
-		domains:         domainsSource,
-		tcp:             tcp,
-		log:             log,
+		registry:         reg,
+		defaultTTL:       defaultTTL,
+		maxTTL:           maxTTL,
+		freeMaxTTL:       freeMaxTTL,
+		anonMaxTTL:       anonMaxTTL,
+		enterpriseMaxTTL: enterpriseMaxTTL,
+		registerTimeout:  rt,
+		publicBase:       publicBase,
+		freeBase:         freeBase,
+		policy:           policy,
+		domains:          domainsSource,
+		tcp:              tcp,
+		log:              log,
 	}
 }
 

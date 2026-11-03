@@ -166,6 +166,9 @@ type LimitsConfig struct {
 	// AnonMaxSessionTTL caps sessions without any account. Values <= 0
 	// fall back to MaxSessionTTL.
 	AnonMaxSessionTTL time.Duration `mapstructure:"anon_max_session_ttl"`
+	// EnterpriseMaxSessionTTL caps enterprise-plan sessions. The
+	// default is one year; values <= 0 remove the cap entirely.
+	EnterpriseMaxSessionTTL time.Duration `mapstructure:"enterprise_max_session_ttl"`
 	// CleanupInterval is how often expired sessions are reaped.
 	CleanupInterval time.Duration `mapstructure:"cleanup_interval"`
 }
@@ -187,11 +190,12 @@ func Default() *Config {
 			ProLimit:      10,
 		},
 		Limits: LimitsConfig{
-			SessionTTL:        24 * time.Hour,
-			MaxSessionTTL:     720 * time.Hour, // 30 days, pro/team ceiling
-			FreeMaxSessionTTL: 24 * time.Hour,
-			AnonMaxSessionTTL: 4 * time.Hour,
-			CleanupInterval:   time.Minute,
+			SessionTTL:              24 * time.Hour,
+			MaxSessionTTL:           720 * time.Hour, // 30 days, pro/team ceiling
+			FreeMaxSessionTTL:       24 * time.Hour,
+			AnonMaxSessionTTL:       4 * time.Hour,
+			EnterpriseMaxSessionTTL: 8760 * time.Hour, // 365 days
+			CleanupInterval:         time.Minute,
 		},
 		TCP: TCPConfig{
 			Enabled:    false,
