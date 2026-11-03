@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-func fixture(t *testing.T) (dist, scripts string) {
+func fixture(t *testing.T) (dist string) {
 	t.Helper()
-	dist, scripts = t.TempDir(), t.TempDir()
+	dist = t.TempDir()
 	write := func(p, body string) {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -30,17 +30,16 @@ func fixture(t *testing.T) (dist, scripts string) {
 		{"name":"xport-relay-linux-arm64","path":"`+filepath.ToSlash(filepath.Join(dist, "build_arm64", "xport-relay"))+`","type":"Binary","goos":"linux","goarch":"arm64"},
 		{"name":"checksums.txt","path":"`+filepath.ToSlash(filepath.Join(dist, "checksums.txt"))+`","type":"Checksum"}
 	]`)
-	write(filepath.Join(scripts, "install.sh"), "#!/bin/sh")
-	return dist, scripts
+	return dist
 }
 
 func TestLayout(t *testing.T) {
-	dist, scripts := fixture(t)
+	dist := fixture(t)
 	out := filepath.Join(t.TempDir(), "publish")
-	if err := run([]string{"-dist", dist, "-out", out, "-scripts", scripts, "-base", "https://cdn.test/"}); err != nil {
+	if err := run([]string{"-dist", dist, "-out", out, "-base", "https://cdn.test/"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"install.sh", "version.json",
+	for _, f := range []string{"version.json",
 		"v0.1.0/xport-relay-linux-amd64", "v0.1.0/xport-relay-linux-arm64", "v0.1.0/checksums.txt",
 		"latest/xport-relay-linux-amd64", "latest/xport-relay-linux-arm64", "latest/checksums.txt"} {
 		if _, err := os.Stat(filepath.Join(out, f)); err != nil {
@@ -67,15 +66,20 @@ func TestLayout(t *testing.T) {
 		m.Latest["checksums"] != "https://cdn.test/latest/checksums.txt" {
 		t.Errorf("urls = %+v", m)
 	}
-	if m.Install != "curl -fsSL https://cdn.test/install.sh | sh" {
-		t.Errorf("install = %q", m.Install)
-	}
 }
 
 func TestLayoutErrors(t *testing.T) {
-	dist, _ := fixture(t)
-	if err := run([]string{"-dist", dist, "-out", t.TempDir(), "-scripts", t.TempDir()}); err == nil {
-		t.Error("missing install.sh must fail")
+	dist := fixture(t)
+	if err := run([]string{"-dist", dist, "-out", t.TempDir()}); err != nil {
+		// Sanity: the happy path must keep working without -scripts.
+		t.Fatalf("fixture layout failed: %v", err)
+	}
+	bare := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bare, "metadata.json"), []byte(`{"project_name":"x","tag":"v0","date":"2026-10-20T12:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"-dist", bare, "-out", t.TempDir()}); err == nil {
+		t.Error("missing artifacts.json must fail")
 	}
 	if err := run([]string{"-dist", t.TempDir()}); err == nil {
 		t.Error("missing metadata must fail")

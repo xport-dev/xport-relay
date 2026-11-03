@@ -10,8 +10,9 @@
 # AWS_SECRET_ACCESS_KEY. DRY_RUN=1 prints the commands instead.
 #
 # Order matters: the immutable version folder first, then latest/, then
-# the install script, and version.json last — clients never see a
-# manifest that points at files which are not uploaded yet.
+# version.json last — clients never see a manifest that points at files
+# which are not uploaded yet. Server components ship no install script:
+# self-hosters build from source or pull the GHCR image.
 set -eu
 
 SRC="${1:-dist/publish}"
@@ -51,8 +52,6 @@ s3 cp --recursive "$SRC/$tag" "$DEST/$tag/" \
 	--cache-control "public, max-age=31536000, immutable"
 s3 sync --delete "$SRC/latest" "$DEST/latest/" \
 	--cache-control "public, max-age=300"
-s3 cp "$SRC/install.sh" "$DEST/install.sh" \
-	--content-type "text/plain; charset=utf-8" --cache-control "public, max-age=300"
 s3 cp "$SRC/version.json" "$DEST/version.json" \
 	--content-type "application/json" --cache-control "public, max-age=60"
 echo "Published $tag."
