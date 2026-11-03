@@ -169,8 +169,14 @@ func (r *Reporter) diff(queue *[]Event) {
 	}
 }
 
-// urlFor reconstructs the public address of a session.
+// urlFor resolves the public address of a session: the URL stamped at
+// register time (tier-based base, BYOD host, tcp:// address) wins; the
+// PublicBase template is the fallback for sessions registered before
+// the stamp existed.
 func (r *Reporter) urlFor(s session.Snapshot) string {
+	if s.PublicURL != "" {
+		return s.PublicURL
+	}
 	if s.Domain != "" {
 		return "https://" + s.Domain
 	}

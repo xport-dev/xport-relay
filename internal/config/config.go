@@ -84,6 +84,11 @@ type ServerConfig struct {
 	// PublicBase is the URL template clients are advertised, e.g.
 	// "https://{name}.xport.sh". {name} is replaced by the session name.
 	PublicBase string `mapstructure:"public_base"`
+	// FreeBase is the URL template for anonymous and free-tier (non-
+	// vanity) sessions, e.g. "https://{name}.xport.free". Empty serves
+	// every tier from PublicBase (self-hosters and relays without a
+	// separate free domain).
+	FreeBase string `mapstructure:"free_base"`
 }
 
 // TLSConfig controls TLS termination. Empty cert/key means plain HTTP,
@@ -238,6 +243,7 @@ func viperFor() *viper.Viper {
 	v.SetDefault("server.host", d.Server.Host)
 	v.SetDefault("server.port", d.Server.Port)
 	v.SetDefault("server.public_base", d.Server.PublicBase)
+	v.SetDefault("server.free_base", d.Server.FreeBase)
 	v.SetDefault("tls.cert_file", d.TLS.CertFile)
 	v.SetDefault("tls.key_file", d.TLS.KeyFile)
 	v.SetDefault("auth.token", d.Auth.Token)

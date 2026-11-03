@@ -7,6 +7,10 @@ server:
   port: 8080
   # URL template advertised to clients, {name} is the session name.
   public_base: "https://{name}.xport.sh"
+  # Optional separate domain for anonymous and free-tier sessions (abuse
+  # isolation, honest free branding). Empty serves every tier from
+  # public_base. Requires a wildcard DNS record and certificate for it.
+  free_base: ""
 
 tls:
   # Certificate and key for TLS termination. Leave empty for plain HTTP

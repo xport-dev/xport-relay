@@ -157,6 +157,48 @@ func TestTCPURLAndDomainURL(t *testing.T) {
 	<-done
 }
 
+// A session stamped with its register-time URL (tier-based free domain,
+// BYOD override, tcp:// address) is reported with exactly that URL —
+// the PublicBase template only reconstructs unstamped fallbacks.
+func TestStampedPublicURLWins(t *testing.T) {
+	reg := session.NewRegistry()
+	got := &collector{}
+	srv := httptest.NewServer(got.handler(t))
+	defer srv.Close()
+
+	r := newReporter(t, srv, reg)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	stamped, err := reg.Register("freebie", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamped.PublicURL = "https://freebie.xport.free"
+	bare, err := reg.Register("plain", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bare
+
+	waitFor(t, func() bool { return len(got.all()) == 2 })
+	for _, e := range got.all() {
+		switch e.Name {
+		case "freebie":
+			if e.URL != "https://freebie.xport.free" {
+				t.Errorf("stamped event = %+v", e)
+			}
+		case "plain":
+			if e.URL != "https://plain.xport.sh" {
+				t.Errorf("fallback event = %+v", e)
+			}
+		}
+	}
+	stop()
+	<-done
+}
+
 func TestReporterInertWithoutURL(t *testing.T) {
 	reg := session.NewRegistry()
 	r := New(reg, "", "token", "https://{name}.xport.sh", "tcp.xport.host", nil)

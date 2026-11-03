@@ -39,6 +39,7 @@ type Handler struct {
 	maxTTL          time.Duration
 	registerTimeout time.Duration
 	publicBase      string
+	freeBase        string
 	policy          *names.Policy
 	domains         domains.Source
 	tcp             *tcpplane.Manager
@@ -46,12 +47,14 @@ type Handler struct {
 }
 
 // New builds a Handler. publicBase is the URL template advertised to
-// clients, e.g. "https://{name}.xport.sh". Register requests asking for
-// a lifetime beyond maxTTL are rejected. policy decides name
-// entitlements; nil keeps the legacy everything-allowed behaviour.
-// domains resolves custom-domain (BYOD) ownership; nil disables custom
-// domains. tcp is the TCP listener pool; nil rejects tcp registrations.
-func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
+// clients, e.g. "https://{name}.xport.sh"; freeBase (may be empty)
+// serves anonymous and free-tier sessions on a separate domain, e.g.
+// "https://{name}.xport.free". Register requests asking for a lifetime
+// beyond maxTTL are rejected. policy decides name entitlements; nil
+// keeps the legacy everything-allowed behaviour. domains resolves
+// custom-domain (BYOD) ownership; nil disables custom domains. tcp is
+// the TCP listener pool; nil rejects tcp registrations.
+func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -68,6 +71,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL time.Duration, publicBase str
 		maxTTL:          maxTTL,
 		registerTimeout: rt,
 		publicBase:      publicBase,
+		freeBase:        freeBase,
 		policy:          policy,
 		domains:         domainsSource,
 		tcp:             tcp,
@@ -177,7 +181,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// A TCP session gets its listener before the reply so the advertised
 	// address is final. A failed allocation unregisters the session.
-	url := h.urlFor(sess.Name)
+	// The advertised address depends on the client's tier: anonymous and
+	// free-tier sessions are served from freeBase when configured, paid
+	// (vanity) and token-mode sessions from publicBase. BYOD domains and
+	// TCP addresses override either way.
+	claims := auth.ClaimsFrom(r.Context())
+	url := h.urlFor(claims, sess.Name)
 	if sess.Mode == session.ModeTCP {
 		addr, err := h.tcp.Allocate(sess)
 		if err != nil {
@@ -191,10 +200,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if sess.Domain != "" {
 		url = "https://" + sess.Domain
 	}
+	sess.PublicURL = url
 	h.log.Info("session registered", "name", sess.Name, "mode", sess.Mode, "expires_at", sess.ExpiresAt)
 
 	var branding *auth.Branding
-	if claims := auth.ClaimsFrom(r.Context()); claims != nil {
+	if claims != nil {
 		branding = claims.Branding
 		sess.UserID = claims.UserID // session reporting keys shares by owner
 	}
@@ -250,8 +260,17 @@ func (h *Handler) heartbeatLoop(ctx context.Context, conn *websocket.Conn, sess 
 	}
 }
 
-func (h *Handler) urlFor(name string) string {
-	return strings.ReplaceAll(h.publicBase, "{name}", name)
+// urlFor renders the session's advertised URL. Anonymous and free-tier
+// (non-vanity) identities are served from freeBase when the relay
+// configures one; paid, token-mode and self-hosted clients keep
+// publicBase.
+func (h *Handler) urlFor(claims *auth.Claims, name string) string {
+	base := h.publicBase
+	if h.freeBase != "" && claims != nil &&
+		(claims.Anonymous || (claims.UserID != 0 && !names.HasVanity(claims))) {
+		base = h.freeBase
+	}
+	return strings.ReplaceAll(base, "{name}", name)
 }
 
 func readJSON(ctx context.Context, conn *websocket.Conn, v any) error {

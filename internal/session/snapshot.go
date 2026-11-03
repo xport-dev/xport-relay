@@ -11,6 +11,7 @@ type Snapshot struct {
 	Domain    string
 	Target    string
 	TCPPort   int
+	PublicURL string
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
@@ -36,6 +37,7 @@ func (r *Registry) Snapshot() map[string]Snapshot {
 			Domain:    s.Domain,
 			Target:    s.Target,
 			TCPPort:   s.TCPPort,
+			PublicURL: s.PublicURL,
 			CreatedAt: s.CreatedAt,
 			ExpiresAt: s.ExpiresAt,
 		}

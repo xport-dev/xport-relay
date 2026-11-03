@@ -51,6 +51,12 @@ type Session struct {
 	// TCPPort is the allocated public TCP port for TCP sessions (0 = n/a).
 	TCPPort int
 
+	// PublicURL is the address advertised to the client at register time
+	// (tier-based base, BYOD host, or tcp:// address). Stamped by the
+	// control plane and consumed by the session reporter so the dashboard
+	// shows the URL the client actually got.
+	PublicURL string
+
 	pending   chan DataConn
 	auth      auth
 	hooksMu   sync.Mutex
