@@ -85,4 +85,3 @@ func optionalHeaderMap(config map[string]any, key string) (map[string]string, er
 	}
 	return headerMap(config, key)
 }
-

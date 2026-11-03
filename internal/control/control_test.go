@@ -17,7 +17,7 @@ import (
 func newTestServer(t *testing.T) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, reg
@@ -139,63 +139,85 @@ func TestRegisterExpiresAtCap(t *testing.T) {
 	}
 }
 
-// newPlanTestServer builds a handler with a 168 h absolute cap and a
-// 48 h free-tier cap, wrapped in middleware that injects fixed claims
-// (nil claims = anonymous).
+// newPlanTestServer builds a handler with the production tier caps
+// (anon 4 h, free 24 h, pro/team 30 d) wrapped in middleware that
+// injects fixed claims (nil claims = anonymous).
 func newPlanTestServer(t *testing.T, claims *auth.Claims) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 168*time.Hour, 48*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
+	h := New(reg, 24*time.Hour, 720*time.Hour, 24*time.Hour, 4*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
 	srv := httptest.NewServer(auth.Middleware(&fakeValidator{claims: claims}, h))
 	t.Cleanup(srv.Close)
 	return srv, reg
 }
 
-func TestRegisterExpiresFreeCapExceeded(t *testing.T) {
-	srv, reg := newPlanTestServer(t, nil) // anonymous
+// registerExpires is a small helper: register with the given lifetime
+// and return whether the relay accepted it.
+func registerExpires(t *testing.T, srv *httptest.Server, expires string) bool {
+	t.Helper()
 	conn := dial(t, srv)
+	writeMsg(t, conn, registerMsg{Type: msgRegister, Target: "http://localhost:3000", Expires: expires})
+	got := readMsg[typedMsg](t, conn)
+	return got.Type == msgRegistered
+}
 
-	writeMsg(t, conn, registerMsg{Type: msgRegister, Target: "http://localhost:3000", Expires: "72h"})
-	got := readMsg[errorMsg](t, conn)
-	if got.Type != msgError || !strings.Contains(got.Error, "maximum") {
-		t.Errorf("error msg = %+v, want a maximum-lifetime error", got)
+func TestTierCapsAnon(t *testing.T) {
+	srv, _ := newPlanTestServer(t, nil) // anonymous
+	if !registerExpires(t, srv, "3h") {
+		t.Error("anon 3h below cap must register")
 	}
-	if reg.Len() != 0 {
-		t.Error("registry should be empty after rejected register")
+	if !registerExpires(t, srv, "4h") {
+		t.Error("anon 4h at cap must register")
+	}
+	if registerExpires(t, srv, "5h") {
+		t.Error("anon 5h above cap must be rejected")
+	}
+	if registerExpires(t, srv, "24h") {
+		t.Error("anon 24h far above cap must be rejected")
 	}
 }
 
-func TestRegisterExpiresFreeCapBoundary(t *testing.T) {
+func TestTierCapsFree(t *testing.T) {
 	srv, _ := newPlanTestServer(t, &auth.Claims{Plan: "free"})
-	for _, expires := range []string{"48h", "47h"} {
-		conn := dial(t, srv)
-		writeMsg(t, conn, registerMsg{Type: msgRegister, Target: "http://localhost:3000", Expires: expires})
-		got := readMsg[registeredMsg](t, conn)
-		if got.Type != msgRegistered {
-			t.Errorf("expires %s: type = %q, want registered (free cap boundary is allowed)", expires, got.Type)
+	if !registerExpires(t, srv, "24h") {
+		t.Error("free 24h at cap must register")
+	}
+	if registerExpires(t, srv, "25h") {
+		t.Error("free 25h above cap must be rejected")
+	}
+}
+
+func TestTierCapsPaid(t *testing.T) {
+	for _, plan := range []string{"pro", "team"} {
+		srv, _ := newPlanTestServer(t, &auth.Claims{Plan: plan})
+		if !registerExpires(t, srv, "720h") {
+			t.Errorf("%s 720h at cap must register", plan)
+		}
+		if registerExpires(t, srv, "721h") {
+			t.Errorf("%s 721h above cap must be rejected", plan)
 		}
 	}
 }
 
-func TestRegisterExpiresPaidMax(t *testing.T) {
-	pro, reg := newPlanTestServer(t, &auth.Claims{Plan: "pro"})
-	conn := dial(t, pro)
+func TestTierCapsEnterpriseUnlimited(t *testing.T) {
+	srv, _ := newPlanTestServer(t, &auth.Claims{Plan: "enterprise"})
+	if !registerExpires(t, srv, "9999h") {
+		t.Error("enterprise carries no cap — 9999h must register")
+	}
+}
 
-	writeMsg(t, conn, registerMsg{Type: msgRegister, Target: "http://localhost:3000", Expires: "168h"})
+func TestTierCapsClampDefaultTTL(t *testing.T) {
+	// The default lifetime (24 h) must be clamped to the anon cap when
+	// the client does not request an explicit lifetime.
+	srv, _ := newPlanTestServer(t, nil)
+	conn := dial(t, srv)
+	writeMsg(t, conn, registerMsg{Type: msgRegister, Target: "http://localhost:3000"})
 	got := readMsg[registeredMsg](t, conn)
 	if got.Type != msgRegistered {
-		t.Errorf("type = %q, want registered (paid plan may use the full max)", got.Type)
+		t.Fatalf("anonymous register without expires = %q, want registered", got.Type)
 	}
-	if _, ok := reg.Lookup(got.Name); !ok {
-		t.Error("session not in registry after paid register at max")
-	}
-
-	// Beyond the absolute max is rejected even for paid plans.
-	conn2 := dial(t, pro)
-	writeMsg(t, conn2, registerMsg{Type: msgRegister, Target: "http://localhost:3000", Expires: "169h"})
-	err := readMsg[errorMsg](t, conn2)
-	if err.Type != msgError || !strings.Contains(err.Error, "maximum") {
-		t.Errorf("error msg = %+v, want a maximum-lifetime error", err)
+	if got.ExpiresAt.Sub(time.Now()) > 5*time.Hour {
+		t.Errorf("anonymous default lifetime was not clamped to the 4 h cap: expires_at %s", got.ExpiresAt)
 	}
 }
 

@@ -4,8 +4,8 @@ import "testing"
 
 func TestMapWildcardMatching(t *testing.T) {
 	m := Map{
-		"share.acme.com": 1,
-		"*.acme.com":     2,
+		"share.acme.com":         1,
+		"*.acme.com":             2,
 		"*.internal.example.org": 3,
 	}
 
@@ -14,11 +14,11 @@ func TestMapWildcardMatching(t *testing.T) {
 		want   int64
 		ok     bool
 	}{
-		{"share.acme.com", 1, true},          // exact beats wildcard
-		{"demo.acme.com", 2, true},           // single-level wildcard
-		{"foo.bar.acme.com", 2, true},        // multi-level wildcard
-		{"a.b.c.acme.com", 2, true},          // deep multi-level
-		{"x.internal.example.org", 3, true},  // other wildcard
+		{"share.acme.com", 1, true},         // exact beats wildcard
+		{"demo.acme.com", 2, true},          // single-level wildcard
+		{"foo.bar.acme.com", 2, true},       // multi-level wildcard
+		{"a.b.c.acme.com", 2, true},         // deep multi-level
+		{"x.internal.example.org", 3, true}, // other wildcard
 		{"deep.x.internal.example.org", 3, true},
 		{"other.com", 0, false},
 		{"acme.com", 0, false}, // the wildcard does not cover the apex

@@ -48,7 +48,7 @@ type manifest struct {
 }
 
 type options struct {
-	dist, out, base          string
+	dist, out, base string
 }
 
 func layout(o options) (*manifest, error) {

@@ -38,6 +38,7 @@ type Handler struct {
 	defaultTTL      time.Duration
 	maxTTL          time.Duration
 	freeMaxTTL      time.Duration
+	anonMaxTTL      time.Duration
 	registerTimeout time.Duration
 	publicBase      string
 	freeBase        string
@@ -47,17 +48,44 @@ type Handler struct {
 	log             *slog.Logger
 }
 
+// capFor returns the maximum allowed session lifetime for the client's
+// tier: anonymous sessions get anonMaxTTL, the free plan gets
+// freeMaxTTL, pro/team get the full maxTTL, and enterprise carries no
+// cap at all (0). Non-positive tier caps fall back to maxTTL so a
+// misconfiguration cannot make a tier unusable.
+func (h *Handler) capFor(claims *auth.Claims) time.Duration {
+	plan := "anon"
+	if claims != nil && claims.Plan != "" {
+		plan = claims.Plan
+	}
+	switch plan {
+	case "enterprise":
+		return 0
+	case "pro", "team":
+		return h.maxTTL
+	case "free":
+		if h.freeMaxTTL > 0 {
+			return h.freeMaxTTL
+		}
+	default: // anonymous and unknown plans
+		if h.anonMaxTTL > 0 {
+			return h.anonMaxTTL
+		}
+	}
+	return h.maxTTL
+}
+
 // New builds a Handler. publicBase is the URL template advertised to
 // clients, e.g. "https://{name}.xport.sh"; freeBase (may be empty)
 // serves anonymous and free-tier sessions on a separate domain, e.g.
-// "https://{name}.xport.free". Register requests asking for a lifetime
-// beyond maxTTL are rejected; anonymous and free-plan clients are
-// capped at freeMaxTTL (values <= 0 or >= maxTTL disable the stricter
-// cap). policy decides name entitlements; nil keeps the legacy
-// everything-allowed behaviour. domains resolves custom-domain (BYOD)
-// ownership; nil disables custom domains. tcp is the TCP listener
-// pool; nil rejects tcp registrations.
-func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
+// "https://{name}.xport.free". Session lifetimes are capped per tier
+// (see capFor); non-positive tier caps fall back to maxTTL, and
+// maxTTL itself is the pro/team ceiling. policy decides name
+// entitlements; nil keeps the legacy everything-allowed behaviour.
+// domains resolves custom-domain (BYOD) ownership; nil disables
+// custom domains. tcp is the TCP listener pool; nil rejects tcp
+// registrations.
+func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -73,6 +101,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL time.Duration, pu
 		defaultTTL:      defaultTTL,
 		maxTTL:          maxTTL,
 		freeMaxTTL:      freeMaxTTL,
+		anonMaxTTL:      anonMaxTTL,
 		registerTimeout: rt,
 		publicBase:      publicBase,
 		freeBase:        freeBase,
@@ -161,27 +190,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ttl := h.defaultTTL
-	if reg.Expires != "" {
+	requested := reg.Expires != ""
+	if requested {
 		d, err := time.ParseDuration(reg.Expires)
 		if err != nil || d <= 0 {
 			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: `invalid "expires" (e.g. "30m", "2h")`})
 			conn.Close(websocket.StatusPolicyViolation, "invalid expires")
 			return
 		}
-		// Paid plans (pro, team) may use the full maxTTL; anonymous and
-		// free-plan sessions are capped at freeMaxTTL.
-		cap := h.maxTTL
-		if claims := auth.ClaimsFrom(ctx); claims == nil || (claims.Plan != "pro" && claims.Plan != "team") {
-			if h.freeMaxTTL > 0 && h.freeMaxTTL < cap {
-				cap = h.freeMaxTTL
-			}
-		}
-		if d > cap {
+		ttl = d
+	}
+	// Tier caps: explicit requests above the cap are rejected with a
+	// clear message; a default lifetime above the cap is clamped
+	// silently — a first-time anonymous user must not get an error for
+	// omitting --expires. Enterprise carries no cap at all.
+	if cap := h.capFor(auth.ClaimsFrom(ctx)); cap > 0 && ttl > cap {
+		if requested {
 			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: fmt.Sprintf(`"expires" exceeds the maximum allowed lifetime of %s`, cap)})
 			conn.Close(websocket.StatusPolicyViolation, "expires too long")
 			return
 		}
-		ttl = d
+		ttl = cap
 	}
 
 	sess, err := h.register(r, reg, ttl)

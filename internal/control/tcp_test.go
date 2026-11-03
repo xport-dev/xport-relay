@@ -20,7 +20,7 @@ import (
 func tcpTestServer(t *testing.T, claims *auth.Claims, tcp *tcpplane.Manager) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, nil, tcp, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", nil, nil, tcp, nil)
 	var handler http.Handler = h
 	if claims != nil {
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

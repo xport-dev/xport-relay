@@ -23,7 +23,7 @@ import (
 func newPolicyServer(t *testing.T, policy *names.Policy) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", policy, nil, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, "https://{name}.xport.sh", "", policy, nil, nil, nil)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, reg

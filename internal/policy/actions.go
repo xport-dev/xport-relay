@@ -39,7 +39,7 @@ type verdict struct {
 
 func compileAction(p phase, rule string, wa wireAction) (*action, error) {
 	allowed := map[phase][]string{
-		phaseRequest: {ActionDeny, ActionIPRestrict, ActionRateLimit, ActionBasicAuth, ActionRedirect, ActionAddHeaders, ActionRemoveHeaders, ActionLog, ActionCustomResp, ActionURLRewrite},
+		phaseRequest:  {ActionDeny, ActionIPRestrict, ActionRateLimit, ActionBasicAuth, ActionRedirect, ActionAddHeaders, ActionRemoveHeaders, ActionLog, ActionCustomResp, ActionURLRewrite},
 		phaseResponse: {ActionAddHeaders, ActionRemoveHeaders, ActionLog, ActionDeny},
 	}
 	ok := false

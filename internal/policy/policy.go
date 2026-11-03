@@ -40,9 +40,9 @@ type wirePolicy struct {
 }
 
 type wireRule struct {
-	Name       string      `json:"name"`
-	Expressions []string   `json:"expressions"`
-	Actions    []wireAction `json:"actions"`
+	Name        string       `json:"name"`
+	Expressions []string     `json:"expressions"`
+	Actions     []wireAction `json:"actions"`
 }
 
 type wireAction struct {
