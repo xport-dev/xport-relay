@@ -69,6 +69,11 @@ type Session struct {
 	// dashboard shows it, the data plane never routes on it.
 	Label string
 
+	// Kind is the share kind for the dashboard badge (file, folder,
+	// receive, paste, secret, …), sanitized to a short token by the
+	// control plane. Purely cosmetic, never routed on.
+	Kind string
+
 	pending   chan DataConn
 	auth      auth
 	hooksMu   sync.Mutex
@@ -81,6 +86,37 @@ type Registry struct {
 	mu       sync.Mutex
 	sessions map[string]*Session
 	byDomain map[string]*Session
+	// onDrop receives a snapshot every time a session leaves the
+	// registry (unregister, expiry reaping, cleanup). It runs AFTER the
+	// registry lock is released and must not call back into the
+	// registry. Set once at startup, before serving (server wiring);
+	// nil means no notification (tests, self-host reporting off).
+	onDrop func(Snapshot)
+}
+
+// OnDrop registers f to be called with a snapshot whenever a session is
+// dropped from the registry — explicit unregister, expiry reaping, or
+// cleanup all count. f runs after the lock is released, so it may take
+// its own locks (the reporter uses this for prompt ended events).
+func (r *Registry) OnDrop(f func(Snapshot)) {
+	r.onDrop = f
+}
+
+// dropLocked removes the session from the maps; the caller MUST still
+// run finalizeDrop after releasing the lock.
+func (r *Registry) dropLocked(s *Session) {
+	delete(r.sessions, s.Name)
+	delete(r.byDomain, s.Domain)
+}
+
+// finalizeDrop closes the session's data connections and notifies the
+// drop listener. Runs after the registry lock is released: the session
+// is already unmapped, so no Update can race with the snapshot reads.
+func (r *Registry) finalizeDrop(s *Session) {
+	s.DropAllData()
+	if r.onDrop != nil {
+		r.onDrop(snapshotOf(s))
+	}
 }
 
 // NewRegistry returns an empty registry.
@@ -163,17 +199,18 @@ func (r *Registry) Update(name string, fn func(*Session)) {
 // expired (expired sessions are deleted on sight).
 func (r *Registry) Lookup(name string) (*Session, bool) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	s, ok := r.sessions[name]
 	if !ok {
+		r.mu.Unlock()
 		return nil, false
 	}
 	if time.Now().After(s.ExpiresAt) {
-		s.DropAllData()
-		delete(r.sessions, name)
-		delete(r.byDomain, s.Domain)
+		r.dropLocked(s)
+		r.mu.Unlock()
+		r.finalizeDrop(s)
 		return nil, false
 	}
+	r.mu.Unlock()
 	return s, true
 }
 
@@ -185,47 +222,51 @@ func (r *Registry) LookupDomain(hostport string) (*Session, bool) {
 		return nil, false
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	s, ok := r.byDomain[host]
 	if !ok {
+		r.mu.Unlock()
 		return nil, false
 	}
 	if time.Now().After(s.ExpiresAt) {
-		s.DropAllData()
-		delete(r.sessions, s.Name)
-		delete(r.byDomain, host)
+		r.dropLocked(s)
+		r.mu.Unlock()
+		r.finalizeDrop(s)
 		return nil, false
 	}
+	r.mu.Unlock()
 	return s, true
 }
 
 // Unregister removes a session. Returns false if it did not exist.
 func (r *Registry) Unregister(name string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	s, ok := r.sessions[name]
 	if !ok {
+		r.mu.Unlock()
 		return false
 	}
-	s.DropAllData()
-	delete(r.sessions, name)
-	delete(r.byDomain, s.Domain)
+	r.dropLocked(s)
+	r.mu.Unlock()
+	r.finalizeDrop(s)
 	return true
 }
 
 // Cleanup deletes all expired sessions and returns their names.
 func (r *Registry) Cleanup() []string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	now := time.Now()
 	var removed []string
+	var dropped []*Session
 	for name, s := range r.sessions {
 		if now.After(s.ExpiresAt) {
-			s.DropAllData()
-			delete(r.sessions, name)
-			delete(r.byDomain, s.Domain)
+			r.dropLocked(s)
+			dropped = append(dropped, s)
 			removed = append(removed, name)
 		}
+	}
+	r.mu.Unlock()
+	for _, s := range dropped {
+		r.finalizeDrop(s)
 	}
 	return removed
 }
@@ -235,20 +276,23 @@ func (r *Registry) Cleanup() []string {
 // Expired sessions are reaped on sight like everywhere else.
 func (r *Registry) ClaimedDomains() []string {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	now := time.Now()
 	var out []string
-	for name, s := range r.sessions {
+	var dropped []*Session
+	for _, s := range r.sessions {
 		if s.Domain == "" {
 			continue
 		}
 		if now.After(s.ExpiresAt) {
-			s.DropAllData()
-			delete(r.sessions, name)
-			delete(r.byDomain, s.Domain)
+			r.dropLocked(s)
+			dropped = append(dropped, s)
 			continue
 		}
 		out = append(out, s.Domain)
+	}
+	r.mu.Unlock()
+	for _, s := range dropped {
+		r.finalizeDrop(s)
 	}
 	slices.Sort(out)
 	return out
@@ -265,22 +309,26 @@ func (r *Registry) Len() int {
 // sessions are reaped on sight, like everywhere else.
 func (r *Registry) CountByUser(userID int64) int {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if userID == 0 {
+		r.mu.Unlock()
 		return 0 // anonymous/token sessions are counted per IP, not here
 	}
 	now := time.Now()
 	n := 0
-	for name, s := range r.sessions {
+	var dropped []*Session
+	for _, s := range r.sessions {
 		if now.After(s.ExpiresAt) {
-			s.DropAllData()
-			delete(r.sessions, name)
-			delete(r.byDomain, s.Domain)
+			r.dropLocked(s)
+			dropped = append(dropped, s)
 			continue
 		}
 		if s.UserID == userID {
 			n++
 		}
+	}
+	r.mu.Unlock()
+	for _, s := range dropped {
+		r.finalizeDrop(s)
 	}
 	return n
 }
@@ -290,22 +338,26 @@ func (r *Registry) CountByUser(userID int64) int {
 // reaped on sight, like everywhere else.
 func (r *Registry) CountByIP(ip string) int {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if ip == "" {
+		r.mu.Unlock()
 		return 0
 	}
 	now := time.Now()
 	n := 0
-	for name, s := range r.sessions {
+	var dropped []*Session
+	for _, s := range r.sessions {
 		if now.After(s.ExpiresAt) {
-			s.DropAllData()
-			delete(r.sessions, name)
-			delete(r.byDomain, s.Domain)
+			r.dropLocked(s)
+			dropped = append(dropped, s)
 			continue
 		}
 		if s.IP == ip {
 			n++
 		}
+	}
+	r.mu.Unlock()
+	for _, s := range dropped {
+		r.finalizeDrop(s)
 	}
 	return n
 }

@@ -3,7 +3,10 @@
 // saw and reports started/ended events in batches. The design catches
 // every session end (client close, disconnect, TTL expiry, relay
 // restart) without touching the control or data plane, and never
-// blocks them — reporting is best-effort and fire-and-forget.
+// blocks them — reporting is best-effort and fire-and-forget. Session
+// drops additionally feed an immediate ended event (registry OnDrop
+// hook), so a stopped share leaves the dashboard within seconds
+// instead of waiting for the next diff tick.
 package report
 
 import (
@@ -25,6 +28,7 @@ type Event struct {
 	Name      string     `json:"name"`
 	UserID    int64      `json:"user_id"`
 	Mode      string     `json:"mode"`
+	Kind      string     `json:"kind,omitempty"` // dashboard badge: file, folder, receive, …
 	URL       string     `json:"url"`
 	Domain    string     `json:"domain,omitempty"`
 	Target    string     `json:"target,omitempty"`
@@ -49,8 +53,11 @@ type Reporter struct {
 	client   *http.Client
 	log      *slog.Logger
 
-	mu   sync.Mutex
-	seen map[string]session.Snapshot // last reported state
+	mu      sync.Mutex
+	seen    map[string]session.Snapshot // last reported state
+	queue   []Event                     // pending batch
+	wake    chan struct{}               // 1-buffered: drop events signal a prompt flush
+	running bool                        // Run has started (queue may be drained)
 }
 
 // New builds a Reporter; nil registry or empty URL leaves it inert.
@@ -69,6 +76,7 @@ func New(reg *session.Registry, url, token, publicBase, tcpHost string, log *slo
 		client:     &http.Client{Timeout: 5 * time.Second},
 		log:        log,
 		seen:       map[string]session.Snapshot{},
+		wake:       make(chan struct{}, 1),
 	}
 }
 
@@ -83,98 +91,150 @@ func (r *Reporter) Run(ctx context.Context) {
 	if r.URL == "" || r.registry == nil {
 		return
 	}
-	var queue []Event
-	queue = append(queue, Event{Event: "restarted"})
-	flush := func() {
-		if len(queue) == 0 {
-			return
-		}
-		batch := queue
-		queue = nil
-		if err := r.post(batch); err != nil {
-			r.log.Warn("session report failed", "events", len(batch), "err", err)
-			return // dropped: reporting must never back up
-		}
-		r.log.Debug("session report delivered", "events", len(batch))
-	}
+	r.mu.Lock()
+	r.running = true
+	r.mu.Unlock()
 
+	r.enqueue(Event{Event: "restarted"})
+	r.diff() // report everything live right away
 	tick := time.NewTicker(r.Interval)
 	flushTick := time.NewTicker(r.FlushEvery)
 	defer tick.Stop()
 	defer flushTick.Stop()
 
-	r.diff(&queue) // report everything live right away
 	for {
 		select {
 		case <-ctx.Done():
-			flush()
+			r.flush()
 			return
 		case <-tick.C:
-			r.diff(&queue)
+			r.diff()
 		case <-flushTick.C:
-			flush()
+			r.flush()
+		case <-r.wake:
+			r.flush()
 		}
 	}
 }
 
-// diff compares the registry against the last reported state and
-// appends started/ended events. Guarded by mu via Run's single goroutine.
-func (r *Reporter) diff(queue *[]Event) {
+// NotifyDrop is the registry's OnDrop callback: it converts a session
+// drop into an immediate ended event so the dashboard reflects a
+// stopped share within the flush cadence instead of the (much longer)
+// diff interval. Drops the relay never reported as started are ignored.
+func (r *Reporter) NotifyDrop(snap session.Snapshot) {
+	if r.URL == "" {
+		return
+	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	if _, ok := r.seen[snap.Name]; !ok {
+		r.mu.Unlock()
+		return
+	}
+	delete(r.seen, snap.Name)
+	r.queue = append(r.queue, r.endedEvent(snap, time.Now()))
+	running := r.running
+	r.mu.Unlock()
+	if running {
+		select {
+		case r.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (r *Reporter) enqueue(ev Event) {
+	r.mu.Lock()
+	r.queue = append(r.queue, ev)
+	r.mu.Unlock()
+}
+
+// diff compares the registry against the last reported state and
+// appends started/ended events.
+func (r *Reporter) diff() {
 	now := time.Now()
 	current := r.registry.Snapshot()
 
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for name, snap := range current {
 		if _, ok := r.seen[name]; ok {
 			continue
 		}
 		r.seen[name] = snap
 		expires := snap.ExpiresAt
-		mode := snap.Mode
-		if mode == "" {
-			mode = session.ModeHTTP
-		}
-		*queue = append(*queue, Event{
-			Event:     "started",
-			Name:      snap.Name,
-			UserID:    snap.UserID,
-			Mode:      mode,
-			URL:       r.urlFor(snap),
-			Domain:    snap.Domain,
-			Target:    snap.Target,
-			Label:     snap.Label,
-			StartedAt: snap.CreatedAt,
-			ExpiresAt: &expires,
-		})
+		r.queue = append(r.queue, r.startedEvent(snap, &expires))
 	}
 	for name, prev := range r.seen {
 		if _, ok := current[name]; ok {
 			continue
 		}
 		delete(r.seen, name)
-		reason := "stopped"
-		if now.After(prev.ExpiresAt) {
-			reason = "expired"
-		}
-		mode := prev.Mode
-		if mode == "" {
-			mode = session.ModeHTTP
-		}
-		ended := now
-		*queue = append(*queue, Event{
-			Event:     "ended",
-			Name:      prev.Name,
-			UserID:    prev.UserID,
-			Mode:      mode,
-			URL:       r.urlFor(prev),
-			Domain:    prev.Domain,
-			Target:    prev.Target,
-			StartedAt: prev.CreatedAt,
-			EndedAt:   &ended,
-			Reason:    reason,
-		})
+		r.queue = append(r.queue, r.endedEvent(prev, now))
 	}
+}
+
+func (r *Reporter) startedEvent(snap session.Snapshot, expires *time.Time) Event {
+	mode := snap.Mode
+	if mode == "" {
+		mode = session.ModeHTTP
+	}
+	return Event{
+		Event:     "started",
+		Name:      snap.Name,
+		UserID:    snap.UserID,
+		Mode:      mode,
+		Kind:      snap.Kind,
+		URL:       r.urlFor(snap),
+		Domain:    snap.Domain,
+		Target:    snap.Target,
+		Label:     snap.Label,
+		StartedAt: snap.CreatedAt,
+		ExpiresAt: expires,
+	}
+}
+
+func (r *Reporter) endedEvent(prev session.Snapshot, now time.Time) Event {
+	reason := "stopped"
+	if now.After(prev.ExpiresAt) {
+		reason = "expired"
+	}
+	mode := prev.Mode
+	if mode == "" {
+		mode = session.ModeHTTP
+	}
+	ended := now
+	return Event{
+		Event:     "ended",
+		Name:      prev.Name,
+		UserID:    prev.UserID,
+		Mode:      mode,
+		Kind:      prev.Kind,
+		URL:       r.urlFor(prev),
+		Domain:    prev.Domain,
+		Target:    prev.Target,
+		StartedAt: prev.CreatedAt,
+		EndedAt:   &ended,
+		Reason:    reason,
+	}
+}
+
+// flush delivers the queued batch; failures are dropped — reporting
+// must never back up.
+func (r *Reporter) flush() {
+	r.mu.Lock()
+	if len(r.queue) == 0 {
+		r.mu.Unlock()
+		return
+	}
+	batch := r.queue
+	r.queue = nil
+	r.mu.Unlock()
+
+	if err := r.post(batch); err != nil {
+		r.log.Warn("session report failed", "events", len(batch), "err", err)
+		return
+	}
+	r.log.Debug("session report delivered", "events", len(batch))
 }
 
 // urlFor resolves the public address of a session: the URL stamped at

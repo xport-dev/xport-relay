@@ -84,6 +84,9 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	if cfg.Report.FlushEvery > 0 {
 		reporter.FlushEvery = cfg.Report.FlushEvery
 	}
+	// Session drops (stop, disconnect, expiry, cleanup) report their
+	// ended event immediately — the periodic diff stays as the backstop.
+	registry.OnDrop(reporter.NotifyDrop)
 	v := validator(cfg, log)
 	store := nameStore(cfg, log)
 	policy := namePolicy(cfg, store, log)

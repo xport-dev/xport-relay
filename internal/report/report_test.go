@@ -313,3 +313,101 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition not met in time")
 }
+
+func TestNotifyDropReportsEndedPromptly(t *testing.T) {
+	reg := session.NewRegistry()
+	col := &collector{}
+	srv := httptest.NewServer(col.handler(t))
+	t.Cleanup(srv.Close)
+	r := newReporter(t, srv, reg)
+	reg.OnDrop(r.NotifyDrop)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	reg.Register("snap1", "http://localhost:1", "", time.Hour, time.Hour, 5, "", nil)
+	time.Sleep(80 * time.Millisecond) // started event lands via the diff
+	col.all()                         // drain
+
+	reg.Unregister("snap1") // drop → immediate ended event
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for _, e := range col.all() {
+			if e.Event == "ended" && e.Name == "snap1" {
+				cancel()
+				<-done
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("no ended event for snap1 after drop; events: %+v", col.all())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestNotifyDropIgnoresUnreportedSession(t *testing.T) {
+	reg := session.NewRegistry()
+	col := &collector{}
+	srv := httptest.NewServer(col.handler(t))
+	t.Cleanup(srv.Close)
+	r := newReporter(t, srv, reg)
+	reg.OnDrop(r.NotifyDrop)
+
+	// Dropped before Run ever saw it: no started was delivered, so no
+	// ended may be queued for it.
+	sess, err := reg.Register("gone", "http://localhost:1", "", time.Hour, time.Hour, 5, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg.Unregister("gone")
+	_ = sess
+
+	time.Sleep(60 * time.Millisecond)
+	for _, e := range col.all() {
+		if e.Name == "gone" && e.Event == "ended" {
+			t.Fatalf("ended for never-started session: %+v", e)
+		}
+	}
+}
+
+func TestKindFlowsIntoStartedEvent(t *testing.T) {
+	reg := session.NewRegistry()
+	col := &collector{}
+	srv := httptest.NewServer(col.handler(t))
+	t.Cleanup(srv.Close)
+	r := newReporter(t, srv, reg)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	reg.Register("fold1", "http://localhost:1", "", time.Hour, time.Hour, 5, "", nil)
+	reg.Update("fold1", func(s *session.Session) { s.Kind = "folder" })
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		for _, e := range col.started() {
+			if e.Name == "fold1" {
+				if e.Kind != "folder" {
+					cancel()
+					<-done
+					t.Fatalf("kind = %q, want folder", e.Kind)
+				}
+				cancel()
+				<-done
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatal("no started event for fold1")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

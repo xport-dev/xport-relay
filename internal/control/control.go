@@ -203,6 +203,10 @@ type registerMsg struct {
 	// name, "File request", …), shown in the dashboard. Sanitized and
 	// length-capped by the relay; purely cosmetic, never routed on.
 	Label string `json:"label,omitempty"`
+	// Kind is the share kind for the dashboard badge (file, folder,
+	// receive, paste, secret, …). Sanitized to a short token by the
+	// relay; purely cosmetic, never routed on.
+	Kind string `json:"kind,omitempty"`
 }
 
 type registeredMsg struct {

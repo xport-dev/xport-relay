@@ -13,36 +13,48 @@ type Snapshot struct {
 	TCPPort   int
 	PublicURL string
 	Label     string
+	Kind      string
 	CreatedAt time.Time
 	ExpiresAt time.Time
+}
+
+// snapshotOf builds the reporter-facing view of one session. Callers
+// must ensure no concurrent Update: either hold the registry lock or
+// call it for a session already removed from the map (finalizeDrop).
+func snapshotOf(s *Session) Snapshot {
+	return Snapshot{
+		Name:      s.Name,
+		UserID:    s.UserID,
+		Mode:      s.Mode,
+		Domain:    s.Domain,
+		Target:    s.Target,
+		TCPPort:   s.TCPPort,
+		PublicURL: s.PublicURL,
+		Label:     s.Label,
+		Kind:      s.Kind,
+		CreatedAt: s.CreatedAt,
+		ExpiresAt: s.ExpiresAt,
+	}
 }
 
 // Snapshot returns every live session (expired ones reaped on sight,
 // like everywhere else).
 func (r *Registry) Snapshot() map[string]Snapshot {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	now := time.Now()
 	out := make(map[string]Snapshot, len(r.sessions))
+	var dropped []*Session
 	for name, s := range r.sessions {
 		if now.After(s.ExpiresAt) {
-			s.DropAllData()
-			delete(r.sessions, name)
-			delete(r.byDomain, s.Domain)
+			r.dropLocked(s)
+			dropped = append(dropped, s)
 			continue
 		}
-		out[name] = Snapshot{
-			Name:      s.Name,
-			UserID:    s.UserID,
-			Mode:      s.Mode,
-			Domain:    s.Domain,
-			Target:    s.Target,
-			TCPPort:   s.TCPPort,
-			PublicURL: s.PublicURL,
-			Label:     s.Label,
-			CreatedAt: s.CreatedAt,
-			ExpiresAt: s.ExpiresAt,
-		}
+		out[name] = snapshotOf(s)
+	}
+	r.mu.Unlock()
+	for _, s := range dropped {
+		r.finalizeDrop(s)
 	}
 	return out
 }

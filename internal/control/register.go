@@ -48,6 +48,9 @@ func (h *Handler) register(r *http.Request, reg registerMsg, ttl time.Duration) 
 	if label := sanitizeLabel(reg.Label); label != "" {
 		h.registry.Update(sess.Name, func(s *session.Session) { s.Label = label })
 	}
+	if kind := sanitizeKind(reg.Kind); kind != "" {
+		h.registry.Update(sess.Name, func(s *session.Session) { s.Kind = kind })
+	}
 	return sess, nil
 }
 

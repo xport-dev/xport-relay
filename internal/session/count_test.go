@@ -79,3 +79,30 @@ func TestCountByReapsExpiredOnSight(t *testing.T) {
 		t.Errorf("CountByIP = %d, want 0 (expired reaped)", n)
 	}
 }
+
+func TestOnDropFiresWithSnapshot(t *testing.T) {
+	reg := NewRegistry()
+	var got []Snapshot
+	reg.OnDrop(func(s Snapshot) { got = append(got, s) })
+
+	registerForTest(t, reg, "a", time.Hour)
+	reg.Update("a", func(s *Session) { s.UserID = 7 })
+	reg.Update("a", func(s *Session) { s.Kind = "folder" })
+	reg.Unregister("a")
+
+	if len(got) != 1 {
+		t.Fatalf("OnDrop calls = %d, want 1", len(got))
+	}
+	if got[0].Name != "a" || got[0].UserID != 7 || got[0].Kind != "folder" {
+		t.Errorf("snapshot = %+v", got[0])
+	}
+}
+
+func TestOnDropNoListener(t *testing.T) {
+	reg := NewRegistry() // no OnDrop registered: drops stay silent
+	registerForTest(t, reg, "a", time.Hour)
+	reg.Unregister("a") // must not panic
+	if reg.Len() != 0 {
+		t.Errorf("len = %d, want 0", reg.Len())
+	}
+}
