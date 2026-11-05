@@ -36,11 +36,13 @@ var queueWaitTimeout = 30 * time.Second
 type Plane struct {
 	registry  *session.Registry
 	queueWait time.Duration
+	sec       Security
 	log       *slog.Logger
 }
 
-// New builds a Plane.
-func New(reg *session.Registry, log *slog.Logger) *Plane {
+// New builds a Plane. An optional Security argument enables response
+// hardening (cookie scoping) on shared multi-tenant suffixes.
+func New(reg *session.Registry, log *slog.Logger, sec ...Security) *Plane {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -48,7 +50,11 @@ func New(reg *session.Registry, log *slog.Logger) *Plane {
 	if qw <= 0 {
 		qw = 30 * time.Second
 	}
-	return &Plane{registry: reg, queueWait: qw, log: log}
+	p := &Plane{registry: reg, queueWait: qw, log: log}
+	if len(sec) > 0 {
+		p.sec = sec[0]
+	}
+	return p
 }
 
 // DataHandler accepts standing data connections from clients: the
@@ -131,7 +137,7 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 		return
 	}
 
-	if err := serveRequest(w, r, conn, sess); err != nil {
+	if err := serveRequest(w, r, conn, sess, p.sec); err != nil {
 		p.log.Warn("tunnel error", "name", name, "err", err)
 	}
 }
@@ -139,8 +145,9 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 // serveRequest forwards one request over conn and copies the response
 // back. The connection is one-shot and closed afterwards. The traffic
 // policy's response phase mutates the upstream response in place before
-// it reaches the client.
-func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session) error {
+// it reaches the client; Security hardening (cookie scoping) runs last
+// so policy- and backend-set cookies are both covered.
+func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session, sec Security) error {
 	defer conn.Close()
 
 	if err := writeRequest(conn, r); err != nil {
@@ -163,6 +170,7 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 	for _, h := range hopByHopHeaders {
 		resp.Header.Del(h)
 	}
+	sec.hardenResponse(r.Host, resp)
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	_, err = io.Copy(w, resp.Body)

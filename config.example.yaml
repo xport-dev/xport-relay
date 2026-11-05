@@ -108,3 +108,13 @@ report:
   token: ""
   interval: 60s
   flush_every: 5s
+
+security:
+  # Response hardening on shared multi-tenant suffixes. When a public
+  # request's Host is a subdomain of one of shared_suffixes, every
+  # Set-Cookie in the response loses its Domain attribute: a tenant
+  # backend must not be able to scope cookies to the parent domain
+  # (every sibling subdomain's backend would receive them). Host-only
+  # cookies keep login flows working. BYOD custom domains never match.
+  cookie_scope_downgrade: true
+  shared_suffixes: []

@@ -63,7 +63,13 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		log = slog.Default()
 	}
 	registry := session.NewRegistry()
-	plane := dataplane.New(registry, log)
+	plane := dataplane.New(registry, log, dataplane.Security{
+		CookieScopeDowngrade: cfg.Security.CookieScopeDowngrade,
+		SharedSuffixes:       cfg.Security.SharedSuffixes,
+	})
+	if cfg.Security.CookieScopeDowngrade && len(cfg.Security.SharedSuffixes) > 0 {
+		log.Info("cookie scope downgrade enabled", "suffixes", cfg.Security.SharedSuffixes)
+	}
 	reportToken := cfg.Report.Token
 	if reportToken == "" {
 		reportToken = cfg.Internal.Token

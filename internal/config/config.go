@@ -34,6 +34,24 @@ type Config struct {
 	// Report controls session reporting to the account server
 	// (dashboard share overview/history). Disabled with an empty URL.
 	Report ReportConfig `mapstructure:"report"`
+	// Security controls response hardening on the public data plane.
+	Security SecurityConfig `mapstructure:"security"`
+}
+
+// SecurityConfig hardens public responses on multi-tenant deployments.
+// Cookie scoping stays inert for self-hosters until SharedSuffixes is
+// set, even though CookieScopeDowngrade defaults to true.
+type SecurityConfig struct {
+	// CookieScopeDowngrade strips Domain attributes from Set-Cookie
+	// response headers on SharedSuffixes hosts: a tenant backend must
+	// not scope cookies to the parent domain (readable by every sibling
+	// subdomain's backend). Downgraded host-only cookies keep login
+	// flows working. Default true.
+	CookieScopeDowngrade bool `mapstructure:"cookie_scope_downgrade"`
+	// SharedSuffixes lists the multi-tenant base domains, e.g.
+	// ["xport.sh", "xport.free", "xport.host"]. BYOD custom domains
+	// never match and are never touched.
+	SharedSuffixes []string `mapstructure:"shared_suffixes"`
 }
 
 // ReportConfig controls session reporting. The reporter diffs the live
@@ -208,6 +226,9 @@ func Default() *Config {
 			Interval:   time.Minute,
 			FlushEvery: 5 * time.Second,
 		},
+		Security: SecurityConfig{
+			CookieScopeDowngrade: true,
+		},
 	}
 }
 
@@ -280,6 +301,8 @@ func viperFor() *viper.Viper {
 	v.SetDefault("report.token", d.Report.Token)
 	v.SetDefault("report.interval", d.Report.Interval)
 	v.SetDefault("report.flush_every", d.Report.FlushEvery)
+	v.SetDefault("security.cookie_scope_downgrade", d.Security.CookieScopeDowngrade)
+	v.SetDefault("security.shared_suffixes", d.Security.SharedSuffixes)
 	return v
 }
 

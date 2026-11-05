@@ -41,6 +41,12 @@ func TestLoadDefaultsWhenNoFile(t *testing.T) {
 	if cfg.Limits.EnterpriseMaxSessionTTL != 8760*time.Hour {
 		t.Errorf("Limits.EnterpriseMaxSessionTTL = %v, want 8760h (365 days)", cfg.Limits.EnterpriseMaxSessionTTL)
 	}
+	if !cfg.Security.CookieScopeDowngrade {
+		t.Error("Security.CookieScopeDowngrade = false, want true by default")
+	}
+	if len(cfg.Security.SharedSuffixes) != 0 {
+		t.Errorf("Security.SharedSuffixes = %v, want empty by default (self-hosters opt in)", cfg.Security.SharedSuffixes)
+	}
 }
 
 func TestLoadFile(t *testing.T) {
