@@ -44,19 +44,19 @@ func TestStripCookieDomain(t *testing.T) {
 func TestIsSharedHost(t *testing.T) {
 	suffixes := []string{"xport.sh", "xport.free"}
 	for host, want := range map[string]bool{
-		"demo.xport.sh":          true,
-		"DEMO.XPORT.SH":          true,
-		"a.b.xport.sh":           true, // deeper levels are still tenants
-		"demo.xport.sh:443":      true,
-		"demo.xport.sh.":         true, // trailing dot FQDN
-		"demo.xport.free":        true,
-		"xport.sh":               false, // apex is not a tenant session
-		"notxport.sh":            false,
-		"share.acme.com":         false, // BYOD never matches
-		"xport.sh.evil.com":      false,
-		"localhost:8080":         false,
-		"2001:db8::1":            false,
-		"[2001:db8::1]:8080":     false,
+		"demo.xport.sh":      true,
+		"DEMO.XPORT.SH":      true,
+		"a.b.xport.sh":       true, // deeper levels are still tenants
+		"demo.xport.sh:443":  true,
+		"demo.xport.sh.":     true, // trailing dot FQDN
+		"demo.xport.free":    true,
+		"xport.sh":           false, // apex is not a tenant session
+		"notxport.sh":        false,
+		"share.acme.com":     false, // BYOD never matches
+		"xport.sh.evil.com":  false,
+		"localhost:8080":     false,
+		"2001:db8::1":        false,
+		"[2001:db8::1]:8080": false,
 	} {
 		if got := isSharedHost(host, suffixes); got != want {
 			t.Errorf("isSharedHost(%q) = %v, want %v", host, got, want)
