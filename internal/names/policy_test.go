@@ -4,8 +4,8 @@
 package names
 
 import (
-	"fmt"
 	"errors"
+	"fmt"
 	"testing"
 
 	"xport.dev/relay/internal/auth"
