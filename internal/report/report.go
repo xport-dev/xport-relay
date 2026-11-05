@@ -28,6 +28,7 @@ type Event struct {
 	URL       string     `json:"url"`
 	Domain    string     `json:"domain,omitempty"`
 	Target    string     `json:"target,omitempty"`
+	Label     string     `json:"label,omitempty"` // human title (file name, …)
 	StartedAt time.Time  `json:"started_at"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
@@ -136,6 +137,7 @@ func (r *Reporter) diff(queue *[]Event) {
 			URL:       r.urlFor(snap),
 			Domain:    snap.Domain,
 			Target:    snap.Target,
+			Label:     snap.Label,
 			StartedAt: snap.CreatedAt,
 			ExpiresAt: &expires,
 		})

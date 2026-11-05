@@ -45,6 +45,9 @@ func (h *Handler) register(r *http.Request, reg registerMsg, ttl time.Duration) 
 	// Mode must be stamped under the registry lock: the session is
 	// already visible to the reporter's Snapshot goroutine.
 	h.registry.Update(sess.Name, func(s *session.Session) { s.Mode = mode })
+	if label := sanitizeLabel(reg.Label); label != "" {
+		h.registry.Update(sess.Name, func(s *session.Session) { s.Label = label })
+	}
 	return sess, nil
 }
 

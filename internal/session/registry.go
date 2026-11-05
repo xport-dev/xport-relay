@@ -57,6 +57,12 @@ type Session struct {
 	// dashboard shows the URL the client actually got.
 	PublicURL string
 
+	// Label is an optional human title for the share (file name, folder
+	// name, "File request", …) sent by the client at register time,
+	// sanitized and capped by the control plane. Purely cosmetic: the
+	// dashboard shows it, the data plane never routes on it.
+	Label string
+
 	pending   chan DataConn
 	auth      auth
 	hooksMu   sync.Mutex

@@ -148,6 +148,10 @@ type registerMsg struct {
 	// Policy carries a traffic policy (JSON, ngrok-style). The relay
 	// compiles it at register and rejects invalid policies.
 	Policy json.RawMessage `json:"policy,omitempty"`
+	// Label is an optional human title for the share (file name, folder
+	// name, "File request", …), shown in the dashboard. Sanitized and
+	// length-capped by the relay; purely cosmetic, never routed on.
+	Label string `json:"label,omitempty"`
 }
 
 type registeredMsg struct {

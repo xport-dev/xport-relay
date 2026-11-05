@@ -118,6 +118,33 @@ func TestExpiredSessionsReportExpired(t *testing.T) {
 	<-done
 }
 
+// TestLabelFlowsIntoStartedEvent: the client's share label (file name
+// and friends) is stamped on the session and reported with the started
+// event so the dashboard can show it.
+func TestLabelFlowsIntoStartedEvent(t *testing.T) {
+	reg := session.NewRegistry()
+	got := &collector{}
+	srv := httptest.NewServer(got.handler(t))
+	defer srv.Close()
+
+	r := newReporter(t, srv, reg)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	if _, err := reg.Register("doc", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	reg.Update("doc", func(s *session.Session) { s.Label = "quarterly-report.pdf" })
+
+	waitFor(t, func() bool { return len(got.all()) == 1 })
+	if label := got.all()[0].Label; label != "quarterly-report.pdf" {
+		t.Errorf("label = %q, want quarterly-report.pdf", label)
+	}
+	stop()
+	<-done
+}
+
 func TestTCPURLAndDomainURL(t *testing.T) {
 	reg := session.NewRegistry()
 	got := &collector{}
