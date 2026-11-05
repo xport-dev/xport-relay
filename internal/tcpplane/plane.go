@@ -73,23 +73,24 @@ func New(enabled bool, host string, portMin, portMax int, publicHost string, log
 }
 
 // Allocate reserves a free port in the range, starts accepting, and
-// returns the public address (host:port) clients should dial. The
-// listener lives until the session ends: the release is registered as a
-// session close hook, so unregister, expiry, and cleanup all free the
-// port.
-func (m *Manager) Allocate(sess *session.Session) (string, error) {
+// returns the public address (host:port) clients should dial plus the
+// allocated port. The caller stamps the port onto the session via
+// Registry.Update — the reporter's Snapshot reads it concurrently, so
+// the manager must not write session fields itself. The listener lives
+// until the session ends: the release is registered as a session close
+// hook, so unregister, expiry, and cleanup all free the port.
+func (m *Manager) Allocate(sess *session.Session) (string, int, error) {
 	port, ln, err := m.listen()
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	m.mu.Lock()
 	m.active[port] = ln
 	m.mu.Unlock()
 
-	sess.TCPPort = port // session reporting advertises the public address
 	sess.OnClose(func() { m.release(port) })
 	go m.acceptLoop(sess, ln, port)
-	return net.JoinHostPort(m.publicHost, fmt.Sprint(port)), nil
+	return net.JoinHostPort(m.publicHost, fmt.Sprint(port)), port, nil
 }
 
 // listen binds the first free port in the configured range.

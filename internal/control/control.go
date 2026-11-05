@@ -239,25 +239,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	claims := auth.ClaimsFrom(r.Context())
 	url := h.urlFor(claims, sess.Name)
 	if sess.Mode == session.ModeTCP {
-		addr, err := h.tcp.Allocate(sess)
+		addr, port, err := h.tcp.Allocate(sess)
 		if err != nil {
 			h.registry.Unregister(sess.Name)
 			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: err.Error()})
 			conn.Close(websocket.StatusInternalError, "tcp allocation failed")
 			return
 		}
+		h.registry.Update(sess.Name, func(s *session.Session) { s.TCPPort = port })
 		url = "tcp://" + addr
 	}
 	if sess.Domain != "" {
 		url = "https://" + sess.Domain
 	}
-	sess.PublicURL = url
+	// Stamp owner and advertised URL under the registry lock: Snapshot
+	// runs on the reporter's goroutine and races with bare field writes.
+	h.registry.Update(sess.Name, func(s *session.Session) { s.PublicURL = url })
 	h.log.Info("session registered", "name", sess.Name, "mode", sess.Mode, "expires_at", sess.ExpiresAt)
 
 	var branding *auth.Branding
 	if claims != nil {
 		branding = claims.Branding
-		sess.UserID = claims.UserID // session reporting keys shares by owner
+		uid := claims.UserID
+		h.registry.Update(sess.Name, func(s *session.Session) { s.UserID = uid })
 	}
 	if err := writeJSON(ctx, conn, registeredMsg{
 		Type:      msgRegistered,

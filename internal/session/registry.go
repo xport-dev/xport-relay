@@ -45,16 +45,16 @@ type Session struct {
 	Mode string
 
 	// UserID is the owning account (0 for anonymous and token mode).
-	// Set by the control plane after registration.
+	// Set via Registry.Update after registration.
 	UserID int64
 
 	// TCPPort is the allocated public TCP port for TCP sessions (0 = n/a).
 	TCPPort int
 
 	// PublicURL is the address advertised to the client at register time
-	// (tier-based base, BYOD host, or tcp:// address). Stamped by the
-	// control plane and consumed by the session reporter so the dashboard
-	// shows the URL the client actually got.
+	// (tier-based base, BYOD host, or tcp:// address). Stamped via
+	// Registry.Update and consumed by the session reporter so the
+	// dashboard shows the URL the client actually got.
 	PublicURL string
 
 	pending   chan DataConn
@@ -132,6 +132,19 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 // are rejected by the control plane before they reach the registry.
 func normalizeDomain(d string) string {
 	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(d), "."))
+}
+
+// Update applies fn to the named live session under the registry lock.
+// All post-registration field mutation (mode, TCP port, owner, stamped
+// public URL) must go through here: the session reporter snapshots
+// sessions from its own goroutine, and unsynchronized writes race with
+// those reads.
+func (r *Registry) Update(name string, fn func(*Session)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.sessions[name]; ok {
+		fn(s)
+	}
 }
 
 // Lookup returns the session for name, or false if it is unknown or

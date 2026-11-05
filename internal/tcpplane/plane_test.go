@@ -39,7 +39,7 @@ func TestAllocateAndReleaseOnSessionClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	addr, err := m.Allocate(sess)
+	addr, _, err := m.Allocate(sess)
 	if err != nil {
 		t.Fatalf("Allocate: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestAllocateAndReleaseOnSessionClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Allocate(sess2); err != nil {
+	if _, _, err := m.Allocate(sess2); err != nil {
 		t.Fatalf("re-Allocate after release: %v", err)
 	}
 	reg.Unregister("tc2")
@@ -93,7 +93,7 @@ func TestPipeBridgesRawBytes(t *testing.T) {
 	clientEnd, relayEnd := net.Pipe()
 	defer clientEnd.Close()
 
-	addr, err := m.Allocate(sess)
+	addr, _, err := m.Allocate(sess)
 	if err != nil {
 		t.Fatalf("Allocate: %v", err)
 	}

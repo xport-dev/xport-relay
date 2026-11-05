@@ -60,11 +60,12 @@ func TestReportsStartedAndEnded(t *testing.T) {
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
 
-	sess, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
-	if err != nil {
+	if _, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	sess.UserID = 42
+	// Session fields are stamped under the registry lock: the reporter
+	// snapshots from its own goroutine.
+	reg.Update("demo", func(s *session.Session) { s.UserID = 42 })
 
 	waitFor(t, func() bool { return len(got.all()) == 1 })
 	started := got.all()[0]
@@ -128,12 +129,13 @@ func TestTCPURLAndDomainURL(t *testing.T) {
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
 
-	tcp, err := reg.Register("rawdb", "localhost:5432", "", time.Hour, time.Hour, 0, "", nil)
-	if err != nil {
+	if _, err := reg.Register("rawdb", "localhost:5432", "", time.Hour, time.Hour, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	tcp.Mode = session.ModeTCP
-	tcp.TCPPort = 12453
+	reg.Update("rawdb", func(s *session.Session) {
+		s.Mode = session.ModeTCP
+		s.TCPPort = 12453
+	})
 	byod, err := reg.Register("share", "http://localhost:3000", "", time.Hour, time.Hour, 0, "share.acme.com", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -171,11 +173,10 @@ func TestStampedPublicURLWins(t *testing.T) {
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
 
-	stamped, err := reg.Register("freebie", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
-	if err != nil {
+	if _, err := reg.Register("freebie", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	stamped.PublicURL = "https://freebie.xport.free"
+	reg.Update("freebie", func(s *session.Session) { s.PublicURL = "https://freebie.xport.free" })
 	bare, err := reg.Register("plain", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
 	if err != nil {
 		t.Fatal(err)
