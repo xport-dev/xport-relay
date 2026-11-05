@@ -41,6 +41,19 @@ func (c *collector) all() []Event {
 	return append([]Event{}, c.events...)
 }
 
+// started filters out the reporter's startup "restarted" marker.
+func (c *collector) started() []Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []Event
+	for _, e := range c.events {
+		if e.Event == "started" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func newReporter(t *testing.T, srv *httptest.Server, reg *session.Registry) *Reporter {
 	t.Helper()
 	r := New(reg, srv.URL, "report-token", "https://{name}.xport.sh", "tcp.xport.host", nil)
@@ -67,16 +80,21 @@ func TestReportsStartedAndEnded(t *testing.T) {
 	// snapshots from its own goroutine.
 	reg.Update("demo", func(s *session.Session) { s.UserID = 42 })
 
-	waitFor(t, func() bool { return len(got.all()) == 1 })
-	started := got.all()[0]
+	waitFor(t, func() bool { return len(got.started()) == 1 })
+	started := got.started()[0]
 	if started.Event != "started" || started.Name != "demo" || started.UserID != 42 ||
 		started.URL != "https://demo.xport.sh" || started.Mode != session.ModeHTTP {
 		t.Errorf("started event = %+v", started)
 	}
 
 	reg.Unregister("demo")
-	waitFor(t, func() bool { return len(got.all()) == 2 })
-	ended := got.all()[1]
+	waitFor(t, func() bool { return len(got.all()) == 3 }) // + restarted marker
+	var ended Event
+	for _, e := range got.all() {
+		if e.Event == "ended" {
+			ended = e
+		}
+	}
 	if ended.Event != "ended" || ended.Name != "demo" || ended.Reason != "stopped" || ended.EndedAt == nil {
 		t.Errorf("ended event = %+v", ended)
 	}
@@ -104,7 +122,14 @@ func TestExpiredSessionsReportExpired(t *testing.T) {
 	if _, err := reg.Register("gone", "http://localhost:1", "", 30*time.Millisecond, time.Hour, 0, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return len(got.all()) >= 2 })
+	waitFor(t, func() bool {
+		for _, e := range got.all() {
+			if e.Event == "ended" {
+				return true
+			}
+		}
+		return false
+	})
 	var ended *Event
 	for _, e := range got.all() {
 		if e.Event == "ended" {
@@ -137,9 +162,32 @@ func TestLabelFlowsIntoStartedEvent(t *testing.T) {
 	}
 	reg.Update("doc", func(s *session.Session) { s.Label = "quarterly-report.pdf" })
 
-	waitFor(t, func() bool { return len(got.all()) == 1 })
-	if label := got.all()[0].Label; label != "quarterly-report.pdf" {
+	waitFor(t, func() bool { return len(got.started()) == 1 })
+	if label := got.started()[0].Label; label != "quarterly-report.pdf" {
 		t.Errorf("label = %q, want quarterly-report.pdf", label)
+	}
+	stop()
+	<-done
+}
+
+// The first batch after (re)start is a single "restarted" marker: the
+// reporter's seen-map is empty, so the account server must close every
+// share still listed as active.
+func TestRestartedMarkerIsSentFirst(t *testing.T) {
+	reg := session.NewRegistry()
+	got := &collector{}
+	srv := httptest.NewServer(got.handler(t))
+	defer srv.Close()
+
+	r := newReporter(t, srv, reg)
+	r.Interval = time.Hour // no diff ticks during the assertion window
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	waitFor(t, func() bool { return len(got.all()) >= 1 })
+	if got.all()[0].Event != "restarted" {
+		t.Errorf("first event = %q, want restarted", got.all()[0].Event)
 	}
 	stop()
 	<-done
@@ -169,8 +217,8 @@ func TestTCPURLAndDomainURL(t *testing.T) {
 	}
 	_ = byod
 
-	waitFor(t, func() bool { return len(got.all()) == 2 })
-	for _, e := range got.all() {
+	waitFor(t, func() bool { return len(got.started()) == 2 })
+	for _, e := range got.started() {
 		switch e.Name {
 		case "rawdb":
 			if e.URL != "tcp://tcp.xport.host:12453" || e.Domain != "" {
@@ -210,8 +258,8 @@ func TestStampedPublicURLWins(t *testing.T) {
 	}
 	_ = bare
 
-	waitFor(t, func() bool { return len(got.all()) == 2 })
-	for _, e := range got.all() {
+	waitFor(t, func() bool { return len(got.started()) == 2 })
+	for _, e := range got.started() {
 		switch e.Name {
 		case "freebie":
 			if e.URL != "https://freebie.xport.free" {

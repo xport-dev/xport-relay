@@ -74,11 +74,17 @@ func New(reg *session.Registry, url, token, publicBase, tcpHost string, log *slo
 
 // Run reports until the context ends; a final flush attempt runs on
 // shutdown. It returns immediately when reporting is not configured.
+//
+// The first batch carries a single "restarted" marker: the reporter's
+// seen-map starts empty, so the relay has no live sessions, and every
+// share the account server still lists as active is stale (the relay
+// restarted and forgot it). The account server closes those rows.
 func (r *Reporter) Run(ctx context.Context) {
 	if r.URL == "" || r.registry == nil {
 		return
 	}
 	var queue []Event
+	queue = append(queue, Event{Event: "restarted"})
 	flush := func() {
 		if len(queue) == 0 {
 			return
