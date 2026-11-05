@@ -170,3 +170,35 @@ func TestProLimitAndScope(t *testing.T) {
 		}
 	}
 }
+
+func TestFreeLimitDisabledRejectsCustomNames(t *testing.T) {
+	p := testPolicy()
+	p.FreeLimit = -1 // hosted default: custom names are paid-only
+
+	// Free users keep random names but cannot claim custom ones.
+	if _, err := p.Decide(freeClaims(7), "demo"); !errors.Is(err, ErrCustomNamesRequirePaid) {
+		t.Fatalf("free custom name err = %v, want ErrCustomNamesRequirePaid", err)
+	}
+	dec, err := p.Decide(freeClaims(7), "")
+	if err != nil || dec.RandomLen == 0 {
+		t.Fatalf("free random decide = %+v, %v", dec, err)
+	}
+	// The fixed name never counts against the custom limit.
+	if dec, err := p.Decide(&auth.Claims{Valid: true, UserID: 7, Plan: "free", FixedName: "acme"}, ""); err != nil || dec.Name != "acme" {
+		t.Fatalf("free fixed name = %+v, %v", dec, err)
+	}
+	// Paid tiers are unaffected by the disabled free limit.
+	if _, err := p.Decide(proClaims(8, ""), "demo"); err != nil {
+		t.Fatalf("pro custom name err = %v", err)
+	}
+	// Enterprise counts as paid too.
+	if _, err := p.Decide(&auth.Claims{Valid: true, UserID: 9, Plan: "enterprise"}, "corp"); err != nil {
+		t.Fatalf("enterprise custom name err = %v", err)
+	}
+}
+
+func TestEnterpriseHasVanity(t *testing.T) {
+	if !HasVanity(&auth.Claims{Valid: true, UserID: 9, Plan: "enterprise"}) {
+		t.Error("enterprise must count as vanity (paid) tier")
+	}
+}

@@ -37,10 +37,11 @@ type Policy struct {
 
 // Policy errors surfaced to the client via the control channel.
 var (
-	ErrAnonymousCustomName = errors.New("custom names require an account — run `xport login` (free) or upgrade to a paid plan")
-	ErrNameBlocked         = errors.New("name is blocked")
-	ErrNameOwned           = errors.New("name is reserved by another account")
-	ErrLimitReached        = errors.New("name limit reached for your plan")
+	ErrAnonymousCustomName    = errors.New("custom names require an account — run `xport login` (free) or upgrade to a paid plan")
+	ErrCustomNamesRequirePaid = errors.New("custom names require a Pro or Team plan — free accounts get random names")
+	ErrNameBlocked            = errors.New("name is blocked")
+	ErrNameOwned              = errors.New("name is reserved by another account")
+	ErrLimitReached           = errors.New("name limit reached for your plan")
 )
 
 // scopeVanity is the introspection scope granting paid name features.
@@ -83,6 +84,12 @@ func (p *Policy) decide(c *auth.Claims, requested string) (Decision, error) {
 	if p.Blocked[requested] {
 		return Decision{}, fmt.Errorf("%w: %q", ErrNameBlocked, requested)
 	}
+	// free_limit below zero disables custom names for the free tier
+	// entirely (hosted default): free accounts keep random names, custom
+	// names are a paid feature. Vanity-tier claims are unaffected.
+	if !hasVanity(c) && p.freeLimit() < 0 {
+		return Decision{}, ErrCustomNamesRequirePaid
+	}
 	if err := p.claim(c, requested, KindCustom); err != nil {
 		return Decision{}, err
 	}
@@ -111,12 +118,12 @@ func (p *Policy) claim(c *auth.Claims, name, kind string) error {
 }
 
 func hasVanity(c *auth.Claims) bool {
-	return slices.Contains(c.Scopes, scopeVanity) || c.Plan == "pro" || c.Plan == "team"
+	return slices.Contains(c.Scopes, scopeVanity) || c.Plan == "pro" || c.Plan == "team" || c.Plan == "enterprise"
 }
 
-// HasVanity reports whether c carries a paid (pro/team/vanity) entitlement.
-// TCP tunnels and other paid features gate on it; token-mode claims
-// (neither Anonymous nor UserID) are not entitled by design.
+// HasVanity reports whether c carries a paid (pro/team/enterprise/vanity)
+// entitlement. TCP tunnels and other paid features gate on it; token-mode
+// claims (neither Anonymous nor UserID) are not entitled by design.
 func HasVanity(c *auth.Claims) bool {
 	return hasVanity(c)
 }
@@ -129,7 +136,7 @@ func (p *Policy) anonRandomLen() int {
 }
 
 func (p *Policy) freeLimit() int {
-	if p.FreeLimit > 0 {
+	if p.FreeLimit != 0 {
 		return p.FreeLimit
 	}
 	return DefaultFreeLimit

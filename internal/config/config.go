@@ -145,6 +145,8 @@ type NamesConfig struct {
 	Blocked []string `mapstructure:"blocked"`
 	// FreeLimit caps reserved custom names for logged-in free users
 	// (default 3). The fixed name never counts against the limit.
+	// Values below zero disable custom names for the free tier entirely
+	// (hosted default: custom names are a paid feature).
 	FreeLimit int `mapstructure:"free_limit"`
 	// ProLimit caps reserved custom names for vanity (pro/team) users
 	// (default 10).
