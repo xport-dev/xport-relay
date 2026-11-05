@@ -106,12 +106,15 @@ func (p *Policy) claim(c *auth.Claims, name, kind string) error {
 		return fmt.Errorf("%w: %q", ErrNameOwned, name)
 	}
 	if kind == KindCustom {
-		limit := p.freeLimit()
-		if hasVanity(c) {
-			limit = p.proLimit()
-		}
-		if p.Store.CountFor(c.UserID) >= limit {
-			return fmt.Errorf("%w (limit %d)", ErrLimitReached, limit)
+		// Enterprise carries no name cap at all.
+		if c.Plan != "enterprise" {
+			limit := p.freeLimit()
+			if hasVanity(c) {
+				limit = p.proLimit()
+			}
+			if p.Store.CountFor(c.UserID) >= limit {
+				return fmt.Errorf("%w (limit %d)", ErrLimitReached, limit)
+			}
 		}
 	}
 	return p.Store.Reserve(Entry{Name: name, UserID: c.UserID, Kind: kind})

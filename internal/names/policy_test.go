@@ -4,6 +4,7 @@
 package names
 
 import (
+	"fmt"
 	"errors"
 	"testing"
 
@@ -200,5 +201,15 @@ func TestFreeLimitDisabledRejectsCustomNames(t *testing.T) {
 func TestEnterpriseHasVanity(t *testing.T) {
 	if !HasVanity(&auth.Claims{Valid: true, UserID: 9, Plan: "enterprise"}) {
 		t.Error("enterprise must count as vanity (paid) tier")
+	}
+}
+
+func TestEnterpriseUnlimitedNames(t *testing.T) {
+	p := testPolicy() // ProLimit 4
+	ent := &auth.Claims{Valid: true, UserID: 9, Plan: "enterprise"}
+	for i := 0; i < 7; i++ { // beyond the pro limit of 4
+		if _, err := p.Decide(ent, fmt.Sprintf("ent%d", i)); err != nil {
+			t.Fatalf("enterprise name %d err = %v, want unlimited", i, err)
+		}
 	}
 }
