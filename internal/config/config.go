@@ -187,6 +187,16 @@ type LimitsConfig struct {
 	// EnterpriseMaxSessionTTL caps enterprise-plan sessions. The
 	// default is one year; values <= 0 remove the cap entirely.
 	EnterpriseMaxSessionTTL time.Duration `mapstructure:"enterprise_max_session_ttl"`
+	// MaxSessionsAnon caps concurrent sessions per client IP for
+	// anonymous (and unknown-plan) clients. Values <= 0 mean unlimited.
+	MaxSessionsAnon int `mapstructure:"max_sessions_anon"`
+	// MaxSessionsFree caps concurrent sessions per account for the
+	// registered free plan. Values <= 0 mean unlimited.
+	MaxSessionsFree int `mapstructure:"max_sessions_free"`
+	// MaxSessionsPro caps concurrent sessions per account for pro/team
+	// plans. Enterprise plans are never capped. Values <= 0 mean
+	// unlimited.
+	MaxSessionsPro int `mapstructure:"max_sessions_pro"`
 	// CleanupInterval is how often expired sessions are reaped.
 	CleanupInterval time.Duration `mapstructure:"cleanup_interval"`
 }

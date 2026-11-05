@@ -45,6 +45,12 @@ limits:
   # Maximum lifetime a client may request at registration; longer
   # requests are rejected. Default: 168h.
   max_session_ttl: 168h
+  # Concurrent-session caps per tier: anonymous sessions count per client
+  # IP, registered plans per account. 0 (or omitting) means unlimited;
+  # enterprise plans are never capped. Enforced in oauth mode only.
+  # max_sessions_anon: 1
+  # max_sessions_free: 5
+  # max_sessions_pro: 20
   # How often expired sessions are reaped.
   cleanup_interval: 1m
 

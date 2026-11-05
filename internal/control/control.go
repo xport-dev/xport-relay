@@ -18,6 +18,7 @@ import (
 	"xport.dev/relay/internal/auth"
 	"xport.dev/relay/internal/domains"
 	"xport.dev/relay/internal/names"
+	"xport.dev/relay/internal/policy"
 	"xport.dev/relay/internal/session"
 	"xport.dev/relay/internal/tcpplane"
 )
@@ -46,7 +47,54 @@ type Handler struct {
 	policy           *names.Policy
 	domains          domains.Source
 	tcp              *tcpplane.Manager
+	limits           SessionLimits
 	log              *slog.Logger
+}
+
+// SessionLimits caps the number of concurrent sessions per client tier.
+// Non-positive values mean unlimited. Enterprise plans are never capped.
+type SessionLimits struct {
+	Anon int // per client IP (anonymous and unknown-plan sessions)
+	Free int // per account (registered free plan)
+	Pro  int // per account (pro/team)
+}
+
+// limitFor resolves the concurrent-session cap for the client's tier.
+// Token-mode clients (no claims) opt out — self-hosters decide their own
+// policy via the configuration, consistent with the name policy.
+func (h *Handler) limitFor(claims *auth.Claims) int {
+	if claims == nil {
+		return 0
+	}
+	var n int
+	if claims.Anonymous {
+		n = h.limits.Anon
+	} else {
+		switch claims.Plan {
+		case "enterprise":
+			return 0 // never capped
+		case "pro", "team":
+			n = h.limits.Pro
+		case "free":
+			n = h.limits.Free
+		default:
+			n = h.limits.Anon // unknown plan: most restrictive cap
+		}
+	}
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// countFor returns how many live sessions the client already holds: per
+// account for registered plans, per resolved client IP for anonymous
+// (and token-mode, should a self-hoster enable limits) sessions.
+func (h *Handler) countFor(claims *auth.Claims, r *http.Request) int {
+	if claims != nil && !claims.Anonymous && claims.UserID != 0 {
+		return h.registry.CountByUser(claims.UserID)
+	}
+	return h.registry.CountByIP(policy.ClientIP(r))
 }
 
 // capFor returns the maximum allowed session lifetime for the client's
@@ -89,12 +137,14 @@ func (h *Handler) capFor(claims *auth.Claims) time.Duration {
 // "https://{name}.xport.free". Session lifetimes are capped per tier
 // (see capFor); non-positive tier caps fall back to maxTTL, and
 // maxTTL itself is the pro/team ceiling; enterprise gets
-// enterpriseMaxTTL (<= 0 removes the cap entirely). policy decides
+// enterpriseMaxTTL (<= 0 removes the cap entirely). limits caps the
+// number of concurrent sessions per tier (see limitFor; non-positive
+// is unlimited, enterprise is never capped). policy decides
 // name entitlements; nil keeps the legacy everything-allowed
 // behaviour. domains resolves custom-domain (BYOD) ownership; nil
 // disables custom domains. tcp is the TCP listener pool; nil rejects
 // tcp registrations.
-func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL, enterpriseMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, log *slog.Logger) *Handler {
+func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL, enterpriseMaxTTL time.Duration, publicBase, freeBase string, policy *names.Policy, domainsSource domains.Source, tcp *tcpplane.Manager, limits SessionLimits, log *slog.Logger) *Handler {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -118,6 +168,7 @@ func New(reg *session.Registry, defaultTTL, maxTTL, freeMaxTTL, anonMaxTTL, ente
 		policy:           policy,
 		domains:          domainsSource,
 		tcp:              tcp,
+		limits:           limits,
 		log:              log,
 	}
 }
@@ -227,6 +278,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ttl = cap
 	}
 
+	// Concurrent-session limits per tier: anonymous sessions count per
+	// resolved client IP, registered plans per account. The check runs
+	// before registration, so a rejected attempt never occupies a slot.
+	claims := auth.ClaimsFrom(ctx)
+	if limit := h.limitFor(claims); limit > 0 {
+		if n := h.countFor(claims, r); n >= limit {
+			_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: fmt.Sprintf("active share limit reached for your plan (limit %d) — stop a share or upgrade", limit)})
+			conn.Close(websocket.StatusPolicyViolation, "session limit reached")
+			return
+		}
+	}
+
 	sess, err := h.register(r, reg, ttl)
 	if err != nil {
 		_ = writeJSON(ctx, conn, errorMsg{Type: msgError, Error: err.Error()})
@@ -240,7 +303,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// free-tier sessions are served from freeBase when configured, paid
 	// (vanity) and token-mode sessions from publicBase. BYOD domains and
 	// TCP addresses override either way.
-	claims := auth.ClaimsFrom(r.Context())
 	url := h.urlFor(claims, sess.Name)
 	if sess.Mode == session.ModeTCP {
 		addr, port, err := h.tcp.Allocate(sess)
@@ -266,6 +328,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		branding = claims.Branding
 		uid := claims.UserID
 		h.registry.Update(sess.Name, func(s *session.Session) { s.UserID = uid })
+	}
+	if claims == nil || claims.Anonymous {
+		// Stamping key for the per-IP concurrent-session limit.
+		ip := policy.ClientIP(r)
+		h.registry.Update(sess.Name, func(s *session.Session) { s.IP = ip })
 	}
 	if err := writeJSON(ctx, conn, registeredMsg{
 		Type:      msgRegistered,

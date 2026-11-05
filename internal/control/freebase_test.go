@@ -16,7 +16,7 @@ import (
 func freeBaseServer(t *testing.T, claims *auth.Claims) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "https://{name}.xport.free", nil, nil, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "https://{name}.xport.free", nil, nil, nil, SessionLimits{}, nil)
 	var handler http.Handler = h
 	if claims != nil {
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +75,7 @@ func TestFreeBaseTokenMode(t *testing.T) {
 // Without a configured free_base every tier is served from public_base.
 func TestFreeBaseUnsetFallsBack(t *testing.T) {
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, SessionLimits{}, nil)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := &auth.Claims{Valid: true, Anonymous: true}
 		h.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))

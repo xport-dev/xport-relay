@@ -17,7 +17,7 @@ import (
 func newTestServer(t *testing.T) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, SessionLimits{}, nil)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return srv, reg
@@ -145,7 +145,7 @@ func TestRegisterExpiresAtCap(t *testing.T) {
 func newPlanTestServer(t *testing.T, claims *auth.Claims) (*httptest.Server, *session.Registry) {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, 24*time.Hour, 720*time.Hour, 24*time.Hour, 4*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
+	h := New(reg, 24*time.Hour, 720*time.Hour, 24*time.Hour, 4*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, SessionLimits{}, nil)
 	srv := httptest.NewServer(auth.Middleware(&fakeValidator{claims: claims}, h))
 	t.Cleanup(srv.Close)
 	return srv, reg

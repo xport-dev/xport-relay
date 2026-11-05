@@ -23,7 +23,7 @@ func (f *fakeValidator) Validate(*http.Request) (*auth.Claims, error) {
 func newBrandingServer(t *testing.T, claims *auth.Claims) *httptest.Server {
 	t.Helper()
 	reg := session.NewRegistry()
-	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, nil)
+	h := New(reg, time.Hour, 24*time.Hour, 24*time.Hour, 24*time.Hour, 8760*time.Hour, "https://{name}.xport.sh", "", nil, nil, nil, SessionLimits{}, nil)
 	srv := httptest.NewServer(auth.Middleware(&fakeValidator{claims: claims}, h))
 	t.Cleanup(srv.Close)
 	return srv

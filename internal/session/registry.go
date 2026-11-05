@@ -48,6 +48,12 @@ type Session struct {
 	// Set via Registry.Update after registration.
 	UserID int64
 
+	// IP is the client's resolved IP at registration time (CF-Connecting-IP,
+	// else first X-Forwarded-For entry, else the peer). Stamped by the
+	// control plane for anonymous/token-mode sessions; it is the counting
+	// key for per-IP concurrent-session limits.
+	IP string
+
 	// TCPPort is the allocated public TCP port for TCP sessions (0 = n/a).
 	TCPPort int
 
@@ -253,6 +259,55 @@ func (r *Registry) Len() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.sessions)
+}
+
+// CountByUser returns how many live sessions belong to userID. Expired
+// sessions are reaped on sight, like everywhere else.
+func (r *Registry) CountByUser(userID int64) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if userID == 0 {
+		return 0 // anonymous/token sessions are counted per IP, not here
+	}
+	now := time.Now()
+	n := 0
+	for name, s := range r.sessions {
+		if now.After(s.ExpiresAt) {
+			s.DropAllData()
+			delete(r.sessions, name)
+			delete(r.byDomain, s.Domain)
+			continue
+		}
+		if s.UserID == userID {
+			n++
+		}
+	}
+	return n
+}
+
+// CountByIP returns how many live sessions carry the given client IP.
+// It powers the anonymous concurrent-session limit; expired sessions are
+// reaped on sight, like everywhere else.
+func (r *Registry) CountByIP(ip string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if ip == "" {
+		return 0
+	}
+	now := time.Now()
+	n := 0
+	for name, s := range r.sessions {
+		if now.After(s.ExpiresAt) {
+			s.DropAllData()
+			delete(r.sessions, name)
+			delete(r.byDomain, s.Domain)
+			continue
+		}
+		if s.IP == ip {
+			n++
+		}
+	}
+	return n
 }
 
 // randomNameLocked generates a random n-character Crockford base32

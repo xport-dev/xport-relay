@@ -64,6 +64,9 @@ logging:
   level: debug
 limits:
   max_session_ttl: 12h
+  max_sessions_anon: 1
+  max_sessions_free: 5
+  max_sessions_pro: 20
 `
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -87,6 +90,15 @@ limits:
 	}
 	if cfg.Limits.MaxSessionTTL != 12*time.Hour {
 		t.Errorf("Limits.MaxSessionTTL = %v, want 12h", cfg.Limits.MaxSessionTTL)
+	}
+	if cfg.Limits.MaxSessionsAnon != 1 {
+		t.Errorf("Limits.MaxSessionsAnon = %d, want 1", cfg.Limits.MaxSessionsAnon)
+	}
+	if cfg.Limits.MaxSessionsFree != 5 {
+		t.Errorf("Limits.MaxSessionsFree = %d, want 5", cfg.Limits.MaxSessionsFree)
+	}
+	if cfg.Limits.MaxSessionsPro != 20 {
+		t.Errorf("Limits.MaxSessionsPro = %d, want 20", cfg.Limits.MaxSessionsPro)
 	}
 }
 
