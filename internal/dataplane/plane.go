@@ -110,7 +110,7 @@ func (p *Plane) PublicHandler(w http.ResponseWriter, r *http.Request) {
 	name := hostLabel(r.Host)
 	sess, ok := p.registry.Lookup(name)
 	if !ok {
-		http.NotFound(w, r)
+		renderNotFound(w, r)
 		return
 	}
 	p.serve(name, sess, w, r)
