@@ -26,6 +26,59 @@ func renderNotFound(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, notFoundPage)
 }
 
+// renderBadGateway answers when the sharing device is temporarily
+// unreachable: no standing data connection could be acquired within the
+// timeout, or the picked connection died before the request went out.
+// Browsers get a designed page that retries automatically (the common
+// case is a reconnecting client); API clients keep the compact JSON
+// error.
+func renderBadGateway(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Vary", "Accept")
+	w.Header().Set("Retry-After", "3")
+	if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, `{"error":"client unreachable"}`)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusBadGateway)
+	_, _ = io.WriteString(w, badGatewayPage)
+}
+
+// badGatewayPage mirrors the not-found page layout: dark brand header,
+// centered status code, explanation and CTA — plus an automatic retry
+// that reloads a few times while the sharing device reconnects.
+const badGatewayPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+	`<meta name="viewport" content="width=device-width, initial-scale=1">` +
+	`<meta http-equiv="refresh" content="8">` +
+	`<title>Share unreachable · xPort</title><style>` + notFoundCSS + `</style></head><body>` +
+	`<header class="h"><div class="c hrow">` +
+	`<img src="https://cdn.xport.dev/logo/xport_logo_w.png" alt="xPort" class="logo">` +
+	`<span class="exp"><i></i>Reconnecting</span></div></header>` +
+	`<main class="c main"><div class="code">502</div>` +
+	`<h1>The device sharing this link is<br>temporarily unreachable.</h1>` +
+	`<p class="sub">It may be reconnecting to the network right now — this page retries automatically. ` +
+	`If it stays unreachable, ask the person who shared it to start the share again.</p>` +
+	`<a class="btn" href="https://xport.dev">Share your own files with xPort</a>` +
+	`<p class="sub" id="rp" style="margin-top:18px;font-size:12.5px"></p></main>` +
+	`<footer class="f"><div class="c frow">` +
+	`<span>Shared with <a href="https://xport.dev" class="fb">xPort</a></span>` +
+	`<a href="https://xport.dev" class="fm">xport.dev</a>` +
+	`</div></footer><script>`+retryJS+`</script></body></html>`
+
+// retryJS reloads the share a few times (the device is usually back
+// within seconds), then gives up with a note instead of an endless
+// refresh loop.
+const retryJS = `(function(){
+var n=Number(sessionStorage.getItem('xport-retry')||'0');
+var rp=document.getElementById('rp');
+if(n<4){sessionStorage.setItem('xport-retry',String(n+1));
+if(rp)rp.textContent='Retrying automatically… (attempt '+(n+1)+'/4)';
+setTimeout(function(){location.reload()},4000);}
+else{sessionStorage.removeItem('xport-retry');
+if(rp)rp.textContent='Still unreachable after several retries — the share may have ended.';}})();`
+
 // notFoundPage is the standalone "sharing endpoint not found" document:
 // dark brand header with the red unavailable chip, a centered 404 code,
 // an explanation and a CTA — same palette and type as the CLI share

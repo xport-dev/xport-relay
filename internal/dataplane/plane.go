@@ -7,6 +7,8 @@ package dataplane
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -23,6 +25,25 @@ import (
 // acquireTimeout is how long a public request waits for a client data
 // connection before giving up.
 const acquireTimeout = 10 * time.Second
+
+// dataPingInterval is how often the relay pings a standing data
+// connection; dataPingTimeout bounds one ping. Silently dead
+// connections (sleeping laptops, network changes) are reaped this way
+// instead of being handed to a public request as a corpse.
+const (
+	dataPingInterval = 25 * time.Second
+	dataPingTimeout  = 10 * time.Second
+)
+
+// errConnDead marks a data connection that died before the tunneled
+// request went out: the request was never delivered, so picking a fresh
+// standing connection and retrying is safe.
+var errConnDead = errors.New("data connection died before delivering the request")
+
+// errResponseStreamed marks a failure after the response status and
+// headers already reached the public client: no error page can be
+// written anymore without corrupting the reply.
+var errResponseStreamed = errors.New("response already streaming to client")
 
 // queueWaitTimeout is how long a client data connection waits to be
 // queued on a saturated session before the relay turns it away. Without
@@ -89,6 +110,7 @@ func (p *Plane) DataHandler(w http.ResponseWriter, r *http.Request) {
 	// deadline a saturated session would park this handler forever.
 	streamCtx := context.WithoutCancel(r.Context())
 	stream := wsio.NewStream(streamCtx, conn)
+	go p.pingLoop(streamCtx, conn)
 	queueCtx, cancel := context.WithTimeout(streamCtx, p.queueWait)
 	defer cancel()
 	if !sess.QueueData(queueCtx, stream) {
@@ -97,6 +119,30 @@ func (p *Plane) DataHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	p.log.Debug("data connection queued", "name", name)
 	// The connection is owned by the consumer from here on; do not close.
+}
+
+// pingLoop keeps a standing data connection honest: a failed ping means
+// the client side is gone without a clean close (sleep, network
+// change), so the connection is closed and fails fast when the queue
+// later hands it to a public request.
+func (p *Plane) pingLoop(ctx context.Context, conn *websocket.Conn) {
+	ticker := time.NewTicker(dataPingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pingCtx, cancel := context.WithTimeout(ctx, dataPingTimeout)
+			err := conn.Ping(pingCtx)
+			cancel()
+			if err != nil {
+				p.log.Debug("data connection keepalive failed, reaping", "err", err)
+				conn.Close(websocket.StatusNormalClosure, "keepalive failed")
+				return
+			}
+		}
+	}
 }
 
 // PublicHandler serves tunneled traffic. A custom domain (BYOD) is
@@ -133,12 +179,26 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 	conn, err := sess.AcquireData(r.Context(), acquireTimeout)
 	if err != nil {
 		p.log.Warn("no data connection for session", "name", name, "err", err)
-		http.Error(w, "client unreachable", http.StatusBadGateway)
+		renderBadGateway(w, r)
 		return
 	}
 
-	if err := serveRequest(w, r, conn, sess, p.sec); err != nil {
+	err = serveRequest(w, r, conn, sess, p.sec)
+	if errors.Is(err, errConnDead) {
+		// The standing connection the relay picked had silently died
+		// (laptop sleep, network change) before the request reached it.
+		// The client keeps several standing connections — a fresh pick
+		// usually works, so the visitor gets the share after a moment
+		// instead of an instant 502.
+		if conn2, err2 := sess.AcquireData(r.Context(), acquireTimeout); err2 == nil {
+			err = serveRequest(w, r, conn2, sess, p.sec)
+		}
+	}
+	if err != nil {
 		p.log.Warn("tunnel error", "name", name, "err", err)
+		if !errors.Is(err, errResponseStreamed) {
+			renderBadGateway(w, r)
+		}
 	}
 }
 
@@ -147,17 +207,20 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 // policy's response phase mutates the upstream response in place before
 // it reaches the client; Security hardening (cookie scoping) runs last
 // so policy- and backend-set cookies are both covered.
+//
+// Errors wrap errConnDead when the request never reached the client
+// (safe for the caller to retry on a fresh connection) and
+// errResponseStreamed when the reply already started (the caller must
+// not write an error page).
 func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session, sec Security) error {
 	defer conn.Close()
 
 	if err := writeRequest(conn, r); err != nil {
-		http.Error(w, "client unreachable", http.StatusBadGateway)
-		return err
+		return fmt.Errorf("%w: %v", errConnDead, err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), r)
 	if err != nil {
-		http.Error(w, "client did not answer", http.StatusBadGateway)
-		return err
+		return fmt.Errorf("client did not answer: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -173,8 +236,10 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 	sec.hardenResponse(r.Host, resp)
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	_, err = io.Copy(w, resp.Body)
-	return err
+	if _, err := io.Copy(w, resp.Body); err != nil {
+		return fmt.Errorf("%w: %v", errResponseStreamed, err)
+	}
+	return nil
 }
 
 // writeRequest serializes r as an HTTP/1.1 request with Connection:
