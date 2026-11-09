@@ -214,6 +214,11 @@ type registeredMsg struct {
 	Name      string    `json:"name"`
 	URL       string    `json:"url"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Plan is the account plan behind the session token (pro, team,
+	// enterprise, …). Always set — anonymous and free-tier tokens get
+	// "free" — so clients can gate plan-gated features (e.g. local
+	// branding overrides) without a second round-trip.
+	Plan string `json:"plan,omitempty"`
 	// Branding forwards the account's white-label values so the client
 	// can render branded share pages. Absent for anonymous and
 	// token-mode clients (omitempty).
@@ -328,8 +333,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.log.Info("session registered", "name", sess.Name, "mode", sess.Mode, "expires_at", sess.ExpiresAt)
 
 	var branding *auth.Branding
+	plan := "free"
 	if claims != nil {
 		branding = claims.Branding
+		if claims.Plan != "" {
+			plan = claims.Plan
+		}
 		uid := claims.UserID
 		h.registry.Update(sess.Name, func(s *session.Session) { s.UserID = uid })
 	}
@@ -343,6 +352,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Name:      sess.Name,
 		URL:       url,
 		ExpiresAt: sess.ExpiresAt,
+		Plan:      plan,
 		Branding:  branding,
 	}); err != nil {
 		h.registry.Unregister(sess.Name)

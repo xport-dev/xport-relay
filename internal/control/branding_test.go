@@ -69,3 +69,28 @@ func TestRegisterOmitsBrandingWithoutClaims(t *testing.T) {
 		t.Fatalf("register reply incomplete: %+v", got)
 	}
 }
+
+func TestRegisterReplyCarriesPlan(t *testing.T) {
+	pro := &auth.Claims{Valid: true, UserID: 7, Plan: "pro"}
+	conn := dial(t, newBrandingServer(t, pro))
+	writeMsg(t, conn, registerMsg{Type: "register"})
+	got := readMsg[registeredMsg](t, conn)
+	if got.Plan != "pro" {
+		t.Fatalf("plan = %q, want pro", got.Plan)
+	}
+
+	// Claims without a plan and anonymous sessions both report "free".
+	free := &auth.Claims{Valid: true, UserID: 8}
+	conn = dial(t, newBrandingServer(t, free))
+	writeMsg(t, conn, registerMsg{Type: "register"})
+	if got := readMsg[registeredMsg](t, conn); got.Plan != "free" {
+		t.Fatalf("plan = %q, want free for plan-less claims", got.Plan)
+	}
+
+	anon := &auth.Claims{Valid: true, Anonymous: true, Plan: "free"}
+	conn = dial(t, newBrandingServer(t, anon))
+	writeMsg(t, conn, registerMsg{Type: "register"})
+	if got := readMsg[registeredMsg](t, conn); got.Plan != "free" {
+		t.Fatalf("plan = %q, want free for anonymous", got.Plan)
+	}
+}
