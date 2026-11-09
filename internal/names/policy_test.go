@@ -213,3 +213,76 @@ func TestEnterpriseUnlimitedNames(t *testing.T) {
 		}
 	}
 }
+
+// Session recovery re-proposes the previously assigned random name, so
+// random-shape names must be reclaimable without paid/custom rights.
+
+func TestAnonRandomShapeReclaim(t *testing.T) {
+	p := testPolicy()
+	// The name from a real anonymous share: 20 chars, alphabet-only.
+	const old = "zsxvrrjbyeaw5xay9rh4"
+	dec, err := p.Decide(anonClaims(), old)
+	if err != nil {
+		t.Fatalf("anon reclaim err = %v", err)
+	}
+	if dec.Name != old {
+		t.Errorf("decision = %+v, want reclaim of %q", dec, old)
+	}
+}
+
+func TestAnonRandomShapeMustMatchExactly(t *testing.T) {
+	p := testPolicy()
+	for _, name := range []string{
+		"zsxvrrjbyeaw5xay9rh",   // 19 chars
+		"zsxvrrjbyeaw5xay9rh44", // 21 chars
+		"zsxvrrjbyeaw5xay9rh-",  // hyphen: valid name, not random shape
+		"zsxvrrjbyeaw5xay9ri4",  // 'i' not in the random alphabet
+		"Zsxvrrjbyeaw5xay9rh4",  // uppercase
+	} {
+		if _, err := p.Decide(anonClaims(), name); !errors.Is(err, ErrAnonymousCustomName) {
+			t.Errorf("Decide(anon, %q) err = %v, want ErrAnonymousCustomName", name, err)
+		}
+	}
+}
+
+func TestAnonReclaimHonorsBlocklist(t *testing.T) {
+	p := testPolicy()
+	p.Blocked = BlockedSet([]string{"zzzzzzzzzzzzzzzzzzzz"})
+	_, err := p.Decide(anonClaims(), "zzzzzzzzzzzzzzzzzzzz")
+	if !errors.Is(err, ErrNameBlocked) {
+		t.Errorf("err = %v, want ErrNameBlocked", err)
+	}
+}
+
+func TestFreeUserRandomReclaimBypassesPaidGate(t *testing.T) {
+	p := testPolicy()
+	p.FreeLimit = -1 // hosted default: custom names paid-only
+
+	const old = "abc12" // 5-char random assignment from an earlier session
+	dec, err := p.Decide(freeClaims(7), old)
+	if err != nil {
+		t.Fatalf("free reclaim err = %v", err)
+	}
+	if dec.Name != old {
+		t.Errorf("decision = %+v, want %q", dec, old)
+	}
+	// A reclaim is not a custom name: nothing reserved, nothing counted.
+	if got := p.Store.CountFor(7); got != 0 {
+		t.Errorf("reservations = %d, want 0", got)
+	}
+	// Custom names stay paid-only.
+	if _, err := p.Decide(freeClaims(7), "demo"); !errors.Is(err, ErrCustomNamesRequirePaid) {
+		t.Fatalf("free custom name err = %v, want ErrCustomNamesRequirePaid", err)
+	}
+}
+
+func TestFreeUserReclaimForeignNameRejected(t *testing.T) {
+	p := testPolicy()
+	p.FreeLimit = -1
+	if err := p.Store.Reserve(Entry{Name: "abc12", UserID: 99, Kind: KindCustom}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Decide(freeClaims(7), "abc12"); !errors.Is(err, ErrNameOwned) {
+		t.Errorf("err = %v, want ErrNameOwned", err)
+	}
+}

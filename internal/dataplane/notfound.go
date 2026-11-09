@@ -65,7 +65,7 @@ const badGatewayPage = `<!doctype html><html lang="en"><head><meta charset="utf-
 	`<footer class="f"><div class="c frow">` +
 	`<span>Shared with <a href="https://xport.dev" class="fb">xPort</a></span>` +
 	`<a href="https://xport.dev" class="fm">xport.dev</a>` +
-	`</div></footer><script>`+retryJS+`</script></body></html>`
+	`</div></footer><script>` + retryJS + `</script></body></html>`
 
 // retryJS reloads the share a few times (the device is usually back
 // within seconds), then gives up with a note instead of an endless

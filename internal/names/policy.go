@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"xport.dev/relay/internal/auth"
 )
@@ -68,10 +69,19 @@ func (p *Policy) enforced(claims *auth.Claims) bool {
 
 func (p *Policy) decide(c *auth.Claims, requested string) (Decision, error) {
 	if c.Anonymous {
-		if requested != "" {
+		if requested == "" {
+			return Decision{RandomLen: p.anonRandomLen()}, nil
+		}
+		if p.Blocked[requested] {
+			return Decision{}, fmt.Errorf("%w: %q", ErrNameBlocked, requested)
+		}
+		if !randomShape(requested, p.anonRandomLen()) {
 			return Decision{}, ErrAnonymousCustomName
 		}
-		return Decision{RandomLen: p.anonRandomLen()}, nil
+		// Random-shape names are ephemeral random assignments, not custom
+		// names: a recovering session re-proposes its own name. The
+		// registry rejects it when a live session still holds it.
+		return Decision{Name: requested, RandomLen: p.anonRandomLen()}, nil
 	}
 
 	if requested == "" {
@@ -84,6 +94,16 @@ func (p *Policy) decide(c *auth.Claims, requested string) (Decision, error) {
 	if p.Blocked[requested] {
 		return Decision{}, fmt.Errorf("%w: %q", ErrNameBlocked, requested)
 	}
+	// Random-shape names are ephemeral random assignments, not custom
+	// names: session recovery re-proposes the previously assigned name.
+	// They bypass the paid-name gate, never count against the custom-name
+	// limit, and cannot snatch a name another account reserved.
+	if randomShape(requested, defaultRandomLen) {
+		if e, ok := p.Store.Owner(requested); ok && e.UserID != c.UserID {
+			return Decision{}, fmt.Errorf("%w: %q", ErrNameOwned, requested)
+		}
+		return Decision{Name: requested}, nil
+	}
 	// free_limit below zero disables custom names for the free tier
 	// entirely (hosted default): free accounts keep random names, custom
 	// names are a paid feature. Vanity-tier claims are unaffected.
@@ -95,6 +115,26 @@ func (p *Policy) decide(c *auth.Claims, requested string) (Decision, error) {
 	}
 	return Decision{Name: requested}, nil
 }
+
+// randomShape reports whether name has exactly the shape the registry's
+// random-name generator produces: n lowercase alphanumerics from its
+// reduced alphabet. Such names are reclaimable random assignments, never
+// treated as (paid) custom names.
+func randomShape(name string, n int) bool {
+	if len(name) != n {
+		return false
+	}
+	for _, ch := range name {
+		if !strings.ContainsRune(randomAlphabet, ch) {
+			return false
+		}
+	}
+	return true
+}
+
+// randomAlphabet mirrors the registry's random-name alphabet. Kept as a
+// literal (not imported) so the policy package stays store-agnostic.
+const randomAlphabet = "0123456789abcdefghjkmnpqrstvwxyz"
 
 // claim reserves name for c when free. Re-claiming one's own name is a
 // no-op; the fixed name never counts against the custom limit.
