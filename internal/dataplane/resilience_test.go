@@ -23,15 +23,19 @@ func (deadConn) Close() error              { return nil }
 
 // retryServer registers a session with a dead connection queued ahead
 // of the live fake client, so the first acquire picks the corpse.
-func retryServer(t *testing.T) *httptest.Server {
+// deadFirst queues that many corpses before the live one — one network
+// drop kills the whole pool, so drains must survive batches.
+func retryServer(t *testing.T, deadFirst int) *httptest.Server {
 	t.Helper()
 	reg := session.NewRegistry()
 	sess, err := reg.Register("retry", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sess.QueueData(context.Background(), deadConn{}) {
-		t.Fatal("queueing dead conn failed")
+	for i := 0; i < deadFirst; i++ {
+		if !sess.QueueData(context.Background(), deadConn{}) {
+			t.Fatal("queueing dead conn failed")
+		}
 	}
 	plane := New(reg, nil)
 	mux := http.NewServeMux()
@@ -44,7 +48,7 @@ func retryServer(t *testing.T) *httptest.Server {
 }
 
 func TestServeRetriesDeadConnection(t *testing.T) {
-	srv := retryServer(t)
+	srv := retryServer(t, 1)
 
 	req, _ := http.NewRequest("GET", srv.URL+"/page", nil)
 	req.Host = "retry.xport.sh"
@@ -60,6 +64,24 @@ func TestServeRetriesDeadConnection(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(body), "hello through the tunnel") {
 		t.Errorf("body = %q", body)
+	}
+}
+
+// A whole pool dies at once (one network drop): the visitor must drain
+// every corpse and still be served — retry-once is not enough here.
+func TestServeDrainsBatchOfDeadConnections(t *testing.T) {
+	srv := retryServer(t, 4)
+
+	req, _ := http.NewRequest("GET", srv.URL+"/page", nil)
+	req.Host = "retry.xport.sh"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200 (batch of dead conns must be drained)", resp.StatusCode)
 	}
 }
 
@@ -101,7 +123,7 @@ func TestBadGatewayPageForBrowsers(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	page := string(body)
-	for _, want := range []string{"502", "temporarily unreachable", "Retrying automatically", "xport_logo_w.png"} {
+	for _, want := range []string{"502", "temporarily unreachable", "Retrying automatically", "xport_logo_w.png", "2000,4000,8000,16000"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page missing %q", want)
 		}

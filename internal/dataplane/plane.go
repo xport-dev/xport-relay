@@ -29,10 +29,13 @@ const acquireTimeout = 10 * time.Second
 // dataPingInterval is how often the relay pings a standing data
 // connection; dataPingTimeout bounds one ping. Silently dead
 // connections (sleeping laptops, network changes) are reaped this way
-// instead of being handed to a public request as a corpse.
+// instead of being handed to a public request as a corpse. The interval
+// bounds how long a corpse can poison the queue: a whole pool typically
+// dies at once (one network drop), so visitors would otherwise draw
+// dead connections for up to a full interval.
 const (
-	dataPingInterval = 25 * time.Second
-	dataPingTimeout  = 10 * time.Second
+	dataPingInterval = 10 * time.Second
+	dataPingTimeout  = 5 * time.Second
 )
 
 // errConnDead marks a data connection that died before the tunneled
@@ -184,15 +187,20 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 	}
 
 	err = serveRequest(w, r, conn, sess, p.sec)
-	if errors.Is(err, errConnDead) {
+	for errors.Is(err, errConnDead) {
 		// The standing connection the relay picked had silently died
 		// (laptop sleep, network change) before the request reached it.
-		// The client keeps several standing connections — a fresh pick
-		// usually works, so the visitor gets the share after a moment
-		// instead of an instant 502.
-		if conn2, err2 := sess.AcquireData(r.Context(), acquireTimeout); err2 == nil {
-			err = serveRequest(w, r, conn2, sess, p.sec)
+		// Corpses arrive in batches — one network drop kills the whole
+		// pool at once — so keep draining the queue until a live
+		// connection answers instead of retrying just once. A dead pick
+		// fails instantly; the acquire wait (bounded by acquireTimeout)
+		// covers the client's reconnect window.
+		var err2 error
+		conn, err2 = sess.AcquireData(r.Context(), acquireTimeout)
+		if err2 != nil {
+			break // err stays errConnDead → 502 below
 		}
+		err = serveRequest(w, r, conn, sess, p.sec)
 	}
 	if err != nil {
 		p.log.Warn("tunnel error", "name", name, "err", err)

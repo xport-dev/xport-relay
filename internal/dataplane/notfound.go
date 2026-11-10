@@ -51,7 +51,7 @@ func renderBadGateway(w http.ResponseWriter, r *http.Request) {
 // that reloads a few times while the sharing device reconnects.
 const badGatewayPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
 	`<meta name="viewport" content="width=device-width, initial-scale=1">` +
-	`<meta http-equiv="refresh" content="8">` +
+	`<meta http-equiv="refresh" content="30">` +
 	`<title>Share unreachable · xPort</title><style>` + notFoundCSS + `</style></head><body>` +
 	`<header class="h"><div class="c hrow">` +
 	`<img src="https://cdn.xport.dev/logo/xport_logo_w.png" alt="xPort" class="logo">` +
@@ -67,15 +67,20 @@ const badGatewayPage = `<!doctype html><html lang="en"><head><meta charset="utf-
 	`<a href="https://xport.dev" class="fm">xport.dev</a>` +
 	`</div></footer><script>` + retryJS + `</script></body></html>`
 
-// retryJS reloads the share a few times (the device is usually back
-// within seconds), then gives up with a note instead of an endless
-// refresh loop.
+// retryJS reloads the share on an escalating schedule (2s, 4s, 8s, 16s):
+// short data-plane gaps (a recovering client rebuilds its connection
+// pool in ~2s) heal on the first retry, longer network flaps stay
+// covered for ~30s. Then it gives up with a note instead of an endless
+// refresh loop. The meta refresh is the no-JS fallback on a long leash,
+// removed here so it cannot cut the JS schedule short.
 const retryJS = `(function(){
+var m=document.querySelector('meta[http-equiv="refresh"]');if(m)m.remove();
+var d=[2000,4000,8000,16000];
 var n=Number(sessionStorage.getItem('xport-retry')||'0');
 var rp=document.getElementById('rp');
-if(n<4){sessionStorage.setItem('xport-retry',String(n+1));
-if(rp)rp.textContent='Retrying automatically… (attempt '+(n+1)+'/4)';
-setTimeout(function(){location.reload()},4000);}
+if(n<d.length){sessionStorage.setItem('xport-retry',String(n+1));
+if(rp)rp.textContent='Retrying automatically… (attempt '+(n+1)+'/'+d.length+')';
+setTimeout(function(){location.reload()},d[n]);}
 else{sessionStorage.removeItem('xport-retry');
 if(rp)rp.textContent='Still unreachable after several retries — the share may have ended.';}})();`
 
