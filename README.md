@@ -5,7 +5,9 @@
 
 # xPort Relay
 
-Bridges public HTTPS endpoints to local [xPort](https://github.com/xport-dev/xport-cli)
+*Developed and maintained by HostAtlas Technologies LLC, an Akyros Labs subsidiary.*
+
+Bridges public HTTPS endpoints to local [xPort CLI](https://xport.dev)
 clients. Zero-storage by design: content is relayed, never persisted.
 
 The relay is the server half of the tunnel pair: the CLI opens a control
@@ -130,4 +132,4 @@ Business Source License 1.1 — source available.
 Copyright (c) 2026 HostAtlas Technologies LLC, an Akyros Labs subsidiary.
 Self-hosting for yourself and your organization is permitted; offering a
 competing hosted service to third parties is not. Each version converts
-to the GNU Apache 2.0 four years after publication.
+to the Apache License 2.0 four years after publication.
