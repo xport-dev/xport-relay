@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"xport.dev/relay/internal/session"
 )
 
@@ -67,6 +69,27 @@ func TestServeRetriesDeadConnection(t *testing.T) {
 	}
 }
 
+// Requests with a body are never retried, even when the first connection
+// died before delivering anything: Request.Write consumes and closes the
+// body on every attempt, so a re-delivery would be truncated. The visitor
+// gets a 502 and can retry the upload itself.
+func TestServeDoesNotRetryRequestsWithBody(t *testing.T) {
+	srv := retryServer(t, 1)
+
+	payload := strings.Repeat("y", 8<<10)
+	req, _ := http.NewRequest("POST", srv.URL+"/upload", strings.NewReader(payload))
+	req.Host = "retry.xport.sh"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502 (bodied requests must not be retried)", resp.StatusCode)
+	}
+}
+
 // A whole pool dies at once (one network drop): the visitor must drain
 // every corpse and still be served — retry-once is not enough here.
 func TestServeDrainsBatchOfDeadConnections(t *testing.T) {
@@ -82,6 +105,95 @@ func TestServeDrainsBatchOfDeadConnections(t *testing.T) {
 
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("status = %d, want 200 (batch of dead conns must be drained)", resp.StatusCode)
+	}
+}
+
+// midBodyConn simulates a data connection that dies mid-upload: the
+// request headers and the first body chunk went out, then writes fail.
+// The visitor body is now partially consumed — re-dispatching the request
+// would resend it truncated, so the relay must not retry.
+type midBodyConn struct{ writes int }
+
+func (c *midBodyConn) Write(p []byte) (int, error) {
+	c.writes++
+	if c.writes >= 2 {
+		return 0, errors.New("write: broken pipe (mid-body)")
+	}
+	return len(p), nil
+}
+
+func (c *midBodyConn) Read([]byte) (int, error) { return 0, io.EOF }
+func (c *midBodyConn) Close() error             { return nil }
+
+// oneShotClient queues one standing data connection that answers a single
+// request with a canned 200 — a manually dialled, deterministic version
+// of fakeClient for tests that must control queue order.
+func oneShotClient(t *testing.T, srv *httptest.Server, name string) {
+	t.Helper()
+	url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
+	header := http.Header{"X-Session-Name": {name}}
+	conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go answerOne(t, conn)
+}
+
+// midBodyServer registers a session whose queue holds a mid-body-dying
+// connection ahead of a live one-shot client.
+func midBodyServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	reg := session.NewRegistry()
+	sess, err := reg.Register("midbody", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sess.QueueData(context.Background(), &midBodyConn{}) {
+		t.Fatal("queueing mid-body conn failed")
+	}
+	plane := New(reg, nil)
+	mux := http.NewServeMux()
+	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	oneShotClient(t, srv, "midbody")
+	return srv
+}
+
+// A data connection dying mid-body must not be retried: the request body
+// is partially consumed, and every retry would resend a truncated body
+// and burn through the client's whole connection pool in a tight loop.
+func TestServeDoesNotRetryConsumedBody(t *testing.T) {
+	srv := midBodyServer(t)
+
+	// 256 KB forces several bufio flushes, so the mid-body failure lands
+	// after the body reader was touched.
+	body := strings.NewReader(strings.Repeat("x", 256<<10))
+	req, _ := http.NewRequest("POST", srv.URL+"/upload", body)
+	req.Host = "midbody.xport.sh"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502 (mid-body death must not be retried)", resp.StatusCode)
+	}
+
+	// The live connection queued behind the mid-body corpse must have
+	// survived: a follow-up request gets a proper answer. Before the fix
+	// the retry loop drained (and killed) every queued connection.
+	req2, _ := http.NewRequest("GET", srv.URL+"/page", nil)
+	req2.Host = "midbody.xport.sh"
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Errorf("follow-up status = %d, want 200 (queued live conn must survive)", resp2.StatusCode)
 	}
 }
 

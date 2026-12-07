@@ -40,13 +40,21 @@ const (
 
 // errConnDead marks a data connection that died before the tunneled
 // request went out: the request was never delivered, so picking a fresh
-// standing connection and retrying is safe.
+// standing connection and retrying is safe — but only for requests
+// without a body, whose delivery is idempotent (see serve).
 var errConnDead = errors.New("data connection died before delivering the request")
 
 // errResponseStreamed marks a failure after the response status and
 // headers already reached the public client: no error page can be
 // written anymore without corrupting the reply.
 var errResponseStreamed = errors.New("response already streaming to client")
+
+// maxServeAttempts bounds how often one public request is re-dispatched
+// onto fresh data connections. The expected retry case is a pool of
+// silently dead connections (one network drop kills all of them); eight
+// attempts drain the whole client pool plus margin without letting a
+// pathological session spin forever.
+const maxServeAttempts = 8
 
 // queueWaitTimeout is how long a client data connection waits to be
 // queued on a saturated session before the relay turns it away. Without
@@ -187,14 +195,22 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 	}
 
 	err = serveRequest(w, r, conn, sess, p.sec)
-	for errors.Is(err, errConnDead) {
+	for attempts := 1; errors.Is(err, errConnDead) && r.Body == http.NoBody && attempts < maxServeAttempts; attempts++ {
 		// The standing connection the relay picked had silently died
 		// (laptop sleep, network change) before the request reached it.
 		// Corpses arrive in batches — one network drop kills the whole
 		// pool at once — so keep draining the queue until a live
 		// connection answers instead of retrying just once. A dead pick
-		// fails instantly; the acquire wait (bounded by acquireTimeout)
-		// covers the client's reconnect window.
+		// fails instantly, and the acquire wait (bounded by
+		// acquireTimeout) covers the client's reconnect window.
+		//
+		// Only requests without a body are retried: Request.Write consumes
+		// and closes the body on every attempt, so a bodied request cannot
+		// be re-delivered — retrying would resend headers with a truncated
+		// body and burn the client's whole connection pool in a tight loop.
+		if r.Context().Err() != nil {
+			break
+		}
 		var err2 error
 		conn, err2 = sess.AcquireData(r.Context(), acquireTimeout)
 		if err2 != nil {
