@@ -15,7 +15,7 @@ func TestClaimsList(t *testing.T) {
 	claims := func() []string {
 		return []string{"demo.acme.com", "foo.bar.acme.com"}
 	}
-	srv := httptest.NewServer(New(names.NewMemStore(), "secret-token", claims))
+	srv := httptest.NewServer(New(names.NewMemStore(), names.BlockedSet(nil), "secret-token", claims))
 	t.Cleanup(srv.Close)
 
 	resp := do(t, "GET", srv.URL+"/claims", "secret-token")
@@ -35,7 +35,7 @@ func TestClaimsList(t *testing.T) {
 }
 
 func TestClaimsListNilSource(t *testing.T) {
-	srv := httptest.NewServer(New(names.NewMemStore(), "secret-token", nil))
+	srv := httptest.NewServer(New(names.NewMemStore(), names.BlockedSet(nil), "secret-token", nil))
 	t.Cleanup(srv.Close)
 
 	resp := do(t, "GET", srv.URL+"/claims", "secret-token")

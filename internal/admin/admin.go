@@ -1,8 +1,8 @@
 // Package admin exposes the internal API between the relay and the
-// account website: listing and releasing a user's reserved names. It is
-// mounted only when an internal token is configured, and every request
-// must present that token — this endpoint is for the account server,
-// not for clients.
+// account website: listing, checking, reserving, and releasing a user's
+// reserved names. It is mounted only when an internal token is
+// configured, and every request must present that token — this endpoint
+// is for the account server, not for clients.
 package admin
 
 import (
@@ -12,21 +12,25 @@ import (
 	"strconv"
 
 	"xport.dev/relay/internal/names"
+	"xport.dev/relay/internal/session"
 )
 
 // Handler serves the internal names API.
 type Handler struct {
-	store  names.Store
-	token  string
-	claims func() []string
+	store   names.Store
+	blocked map[string]bool
+	token   string
+	claims  func() []string
 }
 
 // New builds a Handler. A store is always present (the relay falls back
 // to an in-memory store); token must be non-empty for the caller to
-// mount the handler at all. claims returns the custom domains of live
+// mount the handler at all. blocked is the same set the name policy
+// enforces, so the account website sees claim decisions consistent with
+// session registration. claims returns the custom domains of live
 // sessions for the certificate manager (may be nil).
-func New(store names.Store, token string, claims func() []string) *Handler {
-	return &Handler{store: store, token: token, claims: claims}
+func New(store names.Store, blocked map[string]bool, token string, claims func() []string) *Handler {
+	return &Handler{store: store, blocked: blocked, token: token, claims: claims}
 }
 
 // ServeHTTP authenticates and dispatches the internal API.
@@ -38,6 +42,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /names", h.list)
+	mux.HandleFunc("POST /names", h.reserve)
+	mux.HandleFunc("GET /names/check", h.check)
 	mux.HandleFunc("DELETE /names/{name}", h.release)
 	mux.HandleFunc("GET /claims", h.claimsList)
 	mux.ServeHTTP(w, r)
@@ -125,6 +131,79 @@ func (h *Handler) release(w http.ResponseWriter, r *http.Request) {
 type nameJSON struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
+}
+
+// availability classifies a candidate name with exactly the rules the
+// session-registration policy applies: blocked words first, then the
+// DNS-safe name format, then existing reservations.
+func (h *Handler) availability(name string) string {
+	if h.blocked[name] {
+		return "blocked"
+	}
+	if session.ValidateName(name) != nil {
+		return "invalid"
+	}
+	if _, ok := h.store.Owner(name); ok {
+		return "taken"
+	}
+	return "available"
+}
+
+// check answers whether a name can still be claimed. Status is one of
+// available, taken, blocked, invalid.
+func (h *Handler) check(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	writeJSON(w, struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}{Name: name, Status: h.availability(name)})
+}
+
+// reserve claims a fixed name for a user. Custom names are reserved by
+// the policy at session-registration time; this endpoint exists so the
+// account website can claim the primary (fixed) name ahead of any
+// session. Re-reserving a name the same user already holds is a no-op.
+func (h *Handler) reserve(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name   string `json:"name"`
+		UserID int64  `json:"user_id"`
+		Kind   string `json:"kind"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		errJSON(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+	if body.UserID <= 0 {
+		errJSON(w, http.StatusBadRequest, "user_id must be a positive integer")
+		return
+	}
+	if body.Kind != names.KindFixed {
+		errJSON(w, http.StatusBadRequest, "only fixed names can be reserved via this endpoint")
+		return
+	}
+	if status := h.availability(body.Name); status != "available" {
+		if status == "taken" {
+			if e, ok := h.store.Owner(body.Name); ok && e.UserID == body.UserID {
+				writeJSON(w, struct {
+					Name    string `json:"name"`
+					Kind    string `json:"kind"`
+					Claimed bool   `json:"claimed"`
+				}{Name: body.Name, Kind: names.KindFixed, Claimed: true})
+				return
+			}
+		}
+		errJSON(w, http.StatusConflict, "name is "+status)
+		return
+	}
+	if err := h.store.Reserve(names.Entry{Name: body.Name, UserID: body.UserID, Kind: names.KindFixed}); err != nil {
+		errJSON(w, http.StatusInternalServerError, "reserve failed")
+		return
+	}
+	writeJSON(w, struct {
+		Name    string `json:"name"`
+		Kind    string `json:"kind"`
+		Claimed bool   `json:"claimed"`
+	}{Name: body.Name, Kind: names.KindFixed, Claimed: true})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

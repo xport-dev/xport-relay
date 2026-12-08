@@ -108,7 +108,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	// Internal API for the account website (names management). Mounted
 	// only when the shared token is configured; unreachable otherwise.
 	if cfg.Internal.Token != "" {
-		mux.Handle("/internal/v1/", http.StripPrefix("/internal/v1", admin.New(store, cfg.Internal.Token, registry.ClaimedDomains)))
+		mux.Handle("/internal/v1/", http.StripPrefix("/internal/v1", admin.New(store, policy.Blocked, cfg.Internal.Token, registry.ClaimedDomains)))
 	} else {
 		log.Info("internal API disabled (internal.token not set)")
 	}
