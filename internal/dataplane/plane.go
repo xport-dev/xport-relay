@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -239,6 +240,19 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session, sec Security) error {
 	defer conn.Close()
 
+	// Count what this request relays for the session's transfer
+	// statistics: response bytes delivered to the visitor, request body
+	// bytes received from them.
+	var outBytes, inBytes int64
+	defer func() {
+		if outBytes > 0 || inBytes > 0 {
+			sess.AddBytes(outBytes, inBytes)
+		}
+	}()
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = &countingReadCloser{ReadCloser: r.Body, n: &inBytes}
+	}
+
 	if err := writeRequest(conn, r); err != nil {
 		return fmt.Errorf("%w: %v", errConnDead, err)
 	}
@@ -260,10 +274,25 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 	sec.hardenResponse(r.Host, resp)
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
-	if _, err := io.Copy(w, resp.Body); err != nil {
+	n, err := io.Copy(w, resp.Body)
+	outBytes += n
+	if err != nil {
 		return fmt.Errorf("%w: %v", errResponseStreamed, err)
 	}
 	return nil
+}
+
+// countingReadCloser wraps a visitor request body so its bytes count
+// towards the session's transfer statistics.
+type countingReadCloser struct {
+	io.ReadCloser
+	n *int64
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	read, err := c.ReadCloser.Read(p)
+	atomic.AddInt64(c.n, int64(read))
+	return read, err
 }
 
 // writeRequest serializes r as an HTTP/1.1 request with Connection:

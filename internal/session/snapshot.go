@@ -16,12 +16,17 @@ type Snapshot struct {
 	Kind      string
 	CreatedAt time.Time
 	ExpiresAt time.Time
+	// BytesOut/BytesIn are the relayed payload counters at snapshot
+	// time; the reporter forwards them for live transfer statistics.
+	BytesOut int64
+	BytesIn  int64
 }
 
 // snapshotOf builds the reporter-facing view of one session. Callers
 // must ensure no concurrent Update: either hold the registry lock or
 // call it for a session already removed from the map (finalizeDrop).
 func snapshotOf(s *Session) Snapshot {
+	out, in := s.Bytes()
 	return Snapshot{
 		Name:      s.Name,
 		UserID:    s.UserID,
@@ -34,6 +39,8 @@ func snapshotOf(s *Session) Snapshot {
 		Kind:      s.Kind,
 		CreatedAt: s.CreatedAt,
 		ExpiresAt: s.ExpiresAt,
+		BytesOut:  out,
+		BytesIn:   in,
 	}
 }
 

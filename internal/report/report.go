@@ -37,6 +37,11 @@ type Event struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	Reason    string     `json:"reason,omitempty"` // ended: stopped | expired
+	// Transfer statistics: relayed payload counters. Present on ended
+	// (final totals) and on stats events (live totals of running
+	// sessions). TCP-mode sessions do not report bytes.
+	BytesOut int64 `json:"bytes_out,omitempty"`
+	BytesIn  int64 `json:"bytes_in,omitempty"`
 }
 
 // Reporter diffs the registry and posts event batches to the account
@@ -157,7 +162,14 @@ func (r *Reporter) diff() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for name, snap := range current {
-		if _, ok := r.seen[name]; ok {
+		if prev, ok := r.seen[name]; ok {
+			// Live session: report its transfer totals whenever they
+			// grew, so the dashboard can show progress before the
+			// share ends. Idle sessions emit nothing.
+			if snap.BytesOut != prev.BytesOut || snap.BytesIn != prev.BytesIn {
+				r.seen[name] = snap
+				r.queue = append(r.queue, r.statsEvent(snap))
+			}
 			continue
 		}
 		r.seen[name] = snap
@@ -215,6 +227,20 @@ func (r *Reporter) endedEvent(prev session.Snapshot, now time.Time) Event {
 		StartedAt: prev.CreatedAt,
 		EndedAt:   &ended,
 		Reason:    reason,
+		BytesOut:  prev.BytesOut,
+		BytesIn:   prev.BytesIn,
+	}
+}
+
+// statsEvent carries the live transfer totals of a running session so
+// the dashboard shows progress without waiting for the ended event.
+func (r *Reporter) statsEvent(snap session.Snapshot) Event {
+	return Event{
+		Event:    "stats",
+		Name:     snap.Name,
+		UserID:   snap.UserID,
+		BytesOut: snap.BytesOut,
+		BytesIn:  snap.BytesIn,
 	}
 }
 

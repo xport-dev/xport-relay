@@ -411,3 +411,88 @@ func TestKindFlowsIntoStartedEvent(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestEndedEventCarriesTransferBytes(t *testing.T) {
+	reg := session.NewRegistry()
+	got := &collector{}
+	srv := httptest.NewServer(got.handler(t))
+	defer srv.Close()
+
+	r := newReporter(t, srv, reg)
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	if _, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	reg.Update("demo", func(s *session.Session) {
+		s.UserID = 42
+		s.AddBytes(1200, 300)
+	})
+
+	waitFor(t, func() bool { return len(got.started()) == 1 })
+	reg.Unregister("demo")
+
+	waitFor(t, func() bool {
+		for _, e := range got.all() {
+			if e.Event == "ended" {
+				return true
+			}
+		}
+		return false
+	})
+	for _, e := range got.all() {
+		if e.Event == "ended" && (e.BytesOut != 1200 || e.BytesIn != 300) {
+			t.Fatalf("ended event bytes = %d/%d, want 1200/300 (%+v)", e.BytesOut, e.BytesIn, e)
+		}
+	}
+	stop()
+	<-done
+}
+
+func TestStatsEventReportsLiveByteGrowth(t *testing.T) {
+	reg := session.NewRegistry()
+	got := &collector{}
+	srv := httptest.NewServer(got.handler(t))
+	defer srv.Close()
+
+	r := newReporter(t, srv, reg)
+	r.Interval = 10 * time.Millisecond
+	r.FlushEvery = 10 * time.Millisecond
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+
+	if _, err := reg.Register("demo", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	reg.Update("demo", func(s *session.Session) { s.UserID = 42 })
+
+	waitFor(t, func() bool { return len(got.started()) == 1 })
+
+	reg.Update("demo", func(s *session.Session) { s.AddBytes(500, 0) })
+	waitFor(t, func() bool {
+		for _, e := range got.all() {
+			if e.Event == "stats" && e.BytesOut == 500 {
+				return true
+			}
+		}
+		return false
+	})
+
+	// No growth: the totals are reported once, not every tick.
+	time.Sleep(80 * time.Millisecond)
+	stats := 0
+	for _, e := range got.all() {
+		if e.Event == "stats" {
+			stats++
+		}
+	}
+	if stats != 1 {
+		t.Fatalf("stats events = %d, want 1 (idle sessions stay silent)", stats)
+	}
+
+	stop()
+	<-done
+}

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"xport.dev/relay/internal/policy"
@@ -74,11 +75,30 @@ type Session struct {
 	// control plane. Purely cosmetic, never routed on.
 	Kind string
 
+	// bytesOut/bytesIn count the relayed payload — response bytes
+	// delivered to visitors, request bytes received from them — for the
+	// transfer statistics. Atomic because the data plane writes from
+	// many goroutines at once.
+	bytesOut atomic.Int64
+	bytesIn  atomic.Int64
+
 	pending   chan DataConn
 	auth      auth
 	hooksMu   sync.Mutex
 	hooks     []func()
 	hooksOnce sync.Once
+}
+
+// AddBytes adds relayed payload to the session's transfer counters.
+func (s *Session) AddBytes(out, in int64) {
+	s.bytesOut.Add(out)
+	s.bytesIn.Add(in)
+}
+
+// Bytes returns the relayed payload counters: out is what the session
+// served to visitors, in what it received from them.
+func (s *Session) Bytes() (out, in int64) {
+	return s.bytesOut.Load(), s.bytesIn.Load()
 }
 
 // Registry stores sessions by name and by custom domain.
