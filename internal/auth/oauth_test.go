@@ -165,6 +165,13 @@ func TestNewOAuthValidatorDefaults(t *testing.T) {
 	if ov.HTTPClient == nil || ov.Now == nil {
 		t.Fatal("HTTPClient/Now must be initialized")
 	}
+	// Keep-alives must stay disabled: a POST on a silently dropped idle
+	// connection stalls until the client timeout and looks exactly like
+	// an introspection outage (which is what this transport prevents).
+	tr, ok := ov.HTTPClient.Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives {
+		t.Fatal("introspection client must not reuse connections")
+	}
 }
 
 func TestAnonymousAllowedWhenEnabled(t *testing.T) {

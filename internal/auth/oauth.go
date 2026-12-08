@@ -70,9 +70,17 @@ func NewOAuthValidator(url string, cacheTTL time.Duration) *OAuthValidator {
 		IntrospectURL: url,
 		CacheTTL:      cacheTTL,
 		NegativeTTL:   defaultNegativeTTL,
-		HTTPClient:    &http.Client{Timeout: 10 * time.Second},
-		Now:           time.Now,
-		cache:         map[string]cacheEntry{},
+		// One fresh connection per introspection on purpose: a POST on a
+		// silently-dropped keep-alive connection (intermediaries like
+		// CDNs close idle sockets aggressively) would stall until the
+		// client timeout and read as a backend outage. The cache keeps
+		// this to roughly one handshake per TTL window.
+		HTTPClient: &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: &http.Transport{DisableKeepAlives: true},
+		},
+		Now:   time.Now,
+		cache: map[string]cacheEntry{},
 	}
 }
 
