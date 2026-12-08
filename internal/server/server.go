@@ -46,6 +46,7 @@ func validator(cfg *config.Config, log *slog.Logger) auth.Validator {
 		log.Info("client authentication via OAuth introspection", "url", cfg.Auth.IntrospectURL, "cache_ttl", cfg.Auth.CacheTTL)
 		ov := auth.NewOAuthValidator(cfg.Auth.IntrospectURL, cfg.Auth.CacheTTL)
 		ov.AllowAnonymous = cfg.Auth.AllowAnonymous
+		ov.Log = log
 		return ov
 	case "token":
 	default:

@@ -50,6 +50,17 @@ type ErrUnauthorized struct{ Reason string }
 
 func (e *ErrUnauthorized) Error() string { return "unauthorized: " + e.Reason }
 
+// ErrUnavailable marks a transient authentication failure: the validator
+// could not reach the account server (or got a unusable answer), so the
+// token's validity is unknown. The middleware answers 503 with
+// Retry-After; clients must retry. Transient failures are never cached.
+var ErrUnavailable = errors.New("authentication backend unavailable")
+
+// unavailable matches any ErrUnavailable via errors.Is.
+func unavailable(err error) bool {
+	return errors.Is(err, ErrUnavailable)
+}
+
 // unauthorized matches any ErrUnauthorized via errors.As.
 func unauthorizedReason(err error) string {
 	var eu *ErrUnauthorized
@@ -60,11 +71,18 @@ func unauthorizedReason(err error) string {
 }
 
 // Middleware returns an http.Handler that authenticates requests with the
-// validator and rejects everything else with 401 + WWW-Authenticate.
+// validator. Missing or invalid tokens get 401 + WWW-Authenticate;
+// transient backend failures get 503 + Retry-After so clients retry
+// instead of treating the token as dead.
 func Middleware(v Validator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, err := v.Validate(r)
 		if err != nil {
+			if unavailable(err) {
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, `{"error":"unavailable","reason":"authentication backend unreachable"}`, http.StatusServiceUnavailable)
+				return
+			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="xport-relay"`)
 			reason := unauthorizedReason(err)
 			if reason == "" {

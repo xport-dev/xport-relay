@@ -159,6 +159,9 @@ func TestNewOAuthValidatorDefaults(t *testing.T) {
 	if ov.CacheTTL != 60*time.Second {
 		t.Fatalf("CacheTTL = %s, want 60s", ov.CacheTTL)
 	}
+	if ov.NegativeTTL != 15*time.Second {
+		t.Fatalf("NegativeTTL = %s, want 15s", ov.NegativeTTL)
+	}
 	if ov.HTTPClient == nil || ov.Now == nil {
 		t.Fatal("HTTPClient/Now must be initialized")
 	}
@@ -199,5 +202,120 @@ func TestAnonymousRejectedWhenDisabled(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+// flipServer serves introspection answers controlled by the test: status
+// is the HTTP status to return, active the "active" flag inside a 200
+// body. Both are plain values so tests can flip them between requests.
+type flipServer struct {
+	*httptest.Server
+	calls  atomic.Int32
+	status int
+	active bool
+}
+
+func newFlipServer(t *testing.T, status int, active bool) *flipServer {
+	t.Helper()
+	fs := &flipServer{status: status, active: active}
+	fs.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fs.calls.Add(1)
+		if fs.status != http.StatusOK {
+			w.WriteHeader(fs.status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"active": fs.active})
+	}))
+	t.Cleanup(fs.Close)
+	return fs
+}
+
+func TestTransientFailureIs503AndNotCached(t *testing.T) {
+	fs := newFlipServer(t, http.StatusBadGateway, false)
+	ov := NewOAuthValidator(fs.URL, time.Minute)
+	srv := httptest.NewServer(Middleware(ov, okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "tok")
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Fatal("missing Retry-After header")
+	}
+	_ = resp.Body.Close()
+
+	// Same token again while the endpoint is still down: not answered
+	// from cache, the endpoint is re-probed.
+	resp = authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	if got := fs.calls.Load(); got != 2 {
+		t.Fatalf("introspection calls = %d, want 2 (transient failures are never cached)", got)
+	}
+
+	// Endpoint recovers: the very next request succeeds.
+	fs.status = http.StatusOK
+	fs.active = true
+	resp = authRequest(t, srv, "tok")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("after recovery: status = %d, want 204", resp.StatusCode)
+	}
+}
+
+func TestInactiveAnswerCachedForNegativeTTL(t *testing.T) {
+	fs := newFlipServer(t, http.StatusOK, false)
+	ov := NewOAuthValidator(fs.URL, time.Minute)
+	ov.NegativeTTL = 50 * time.Millisecond
+	srv := httptest.NewServer(Middleware(ov, okHandler()))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+
+	// Token activates within the negative window: still rejected from
+	// cache (a revoked token must not flap back on one probe).
+	fs.active = true
+	resp = authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("within negative window: status = %d, want 401", resp.StatusCode)
+	}
+	if got := fs.calls.Load(); got != 1 {
+		t.Fatalf("introspection calls = %d, want 1 (negative cached)", got)
+	}
+
+	// After the (short) negative TTL the next request re-probes.
+	time.Sleep(60 * time.Millisecond)
+	resp = authRequest(t, srv, "tok")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("after negative TTL: status = %d, want 204", resp.StatusCode)
+	}
+	if got := fs.calls.Load(); got != 2 {
+		t.Fatalf("introspection calls = %d, want 2", got)
+	}
+}
+
+func TestPositiveAnswersStillCacheForCacheTTL(t *testing.T) {
+	fs := newFlipServer(t, http.StatusOK, true)
+	ov := NewOAuthValidator(fs.URL, time.Minute)
+	ov.NegativeTTL = time.Millisecond // must not shorten positive caching
+	srv := httptest.NewServer(Middleware(ov, okHandler()))
+	defer srv.Close()
+
+	for i := 0; i < 3; i++ {
+		resp := authRequest(t, srv, "tok")
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("request %d: status = %d", i, resp.StatusCode)
+		}
+		_ = resp.Body.Close()
+	}
+	if got := fs.calls.Load(); got != 1 {
+		t.Fatalf("introspection calls = %d, want 1 (positive cached for CacheTTL)", got)
 	}
 }
