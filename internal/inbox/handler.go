@@ -148,10 +148,9 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	size := r.ContentLength
-	if size < 0 {
-		size = h.MaxFile + 1
-	}
-	if h.MaxFile > 0 && size > h.MaxFile {
+	// Unknown lengths (chunked upload) skip the declared-size check;
+	// the streaming cap below still bounds what lands on disk.
+	if size >= 0 && h.MaxFile > 0 && size > h.MaxFile {
 		http.Error(w, `{"error":"file too large"}`, http.StatusRequestEntityTooLarge)
 		return
 	}
