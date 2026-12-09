@@ -53,6 +53,13 @@ limits:
   # max_sessions_pro: 20
   # How often expired sessions are reaped.
   cleanup_interval: 1m
+  # Device-to-device inbox: how long an undelivered entry lives before
+  # it is reaped (default 24h), the per-file size cap (default 1 GiB,
+  # declared and streamed size both enforced), and the per-recipient
+  # cap for undelivered entries (default 10, backpressure).
+  inbox_ttl: 24h
+  inbox_max_file: 1073741824
+  inbox_max_pending: 10
 
 names:
   # Hosted-tier name policy (enforced in oauth mode only; token mode
@@ -74,6 +81,17 @@ storage:
   # Empty keeps reservations in memory only — names are lost on restart.
   # Not used in token mode.
   names_file: ""
+  # Directory holding the device-to-device inbox (metadata JSON plus
+  # encrypted blob files, written 0600/0700). Empty disables the inbox
+  # endpoints (/v1/inbox). Requires auth.mode: oauth plus an account URL
+  # the device ownership lookups can call.
+  inbox_dir: ""
+
+inbox:
+  # Account server base for the device resolver (calls
+  # /internal/devices/{id} with internal.token). Empty derives the base
+  # from auth.introspect_url.
+  account_url: ""
 
 internal:
   # Shared bearer token for the account website's internal API (names

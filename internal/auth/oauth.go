@@ -95,6 +95,11 @@ type introspectResponse struct {
 	Scopes    []string  `json:"scopes"`
 	FixedName string    `json:"fixed_name"`
 	Branding  *Branding `json:"branding"`
+	Device    *struct {
+		ID        int64  `json:"id"`
+		Name      string `json:"name"`
+		PublicKey string `json:"public_key"`
+	} `json:"device"`
 }
 
 // Validate implements Validator.
@@ -205,7 +210,7 @@ func (ov *OAuthValidator) introspect(ctx context.Context, token string) (*Claims
 	if !ir.Active {
 		return nil, &ErrUnauthorized{Reason: "token inactive or unknown"}
 	}
-	return &Claims{
+	claims := &Claims{
 		Valid:     true,
 		UserID:    ir.UserID,
 		Name:      ir.Name,
@@ -214,5 +219,10 @@ func (ov *OAuthValidator) introspect(ctx context.Context, token string) (*Claims
 		Scopes:    ir.Scopes,
 		FixedName: ir.FixedName,
 		Branding:  SanitizeBranding(ir.Branding),
-	}, nil
+	}
+	if ir.Device != nil {
+		claims.DeviceID = ir.Device.ID
+		claims.DeviceName = ir.Device.Name
+	}
+	return claims, nil
 }

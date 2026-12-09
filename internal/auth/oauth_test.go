@@ -326,3 +326,36 @@ func TestPositiveAnswersStillCacheForCacheTTL(t *testing.T) {
 		t.Fatalf("introspection calls = %d, want 1 (positive cached for CacheTTL)", got)
 	}
 }
+
+func TestDeviceClaimsReachHandler(t *testing.T) {
+	is := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"active":  true,
+			"user_id": 7,
+			"plan":    "pro",
+			"device": map[string]any{
+				"id":         42,
+				"name":       "MacBook Pro",
+				"public_key": "abc",
+			},
+		})
+	}))
+	defer is.Close()
+
+	seen := make(chan *Claims, 1)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- ClaimsFrom(r.Context())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(Middleware(NewOAuthValidator(is.URL, time.Minute), next))
+	defer srv.Close()
+
+	resp := authRequest(t, srv, "tok")
+	_ = resp.Body.Close()
+	claims := <-seen
+	if claims == nil || claims.DeviceID != 42 || claims.DeviceName != "MacBook Pro" {
+		t.Fatalf("device claims = %+v", claims)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"xport.dev/relay/internal/control"
 	"xport.dev/relay/internal/dataplane"
 	"xport.dev/relay/internal/domains"
+	"xport.dev/relay/internal/inbox"
 	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/report"
 	"xport.dev/relay/internal/session"
@@ -33,6 +35,7 @@ type Server struct {
 	ln       net.Listener
 	registry *session.Registry
 	reporter *report.Reporter
+	inbox    *inbox.Handler // nil when device-to-device is disabled
 }
 
 // validator builds the auth.Validator matching the configured mode.
@@ -104,6 +107,21 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	api := http.NewServeMux()
 	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Limits.FreeMaxSessionTTL, cfg.Limits.AnonMaxSessionTTL, cfg.Limits.EnterpriseMaxSessionTTL, cfg.Server.PublicBase, cfg.Server.FreeBase, policy, domainsSource, tcpMgr, control.SessionLimits{Anon: cfg.Limits.MaxSessionsAnon, Free: cfg.Limits.MaxSessionsFree, Pro: cfg.Limits.MaxSessionsPro}, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	var inboxHandler *inbox.Handler
+	if cfg.Storage.InboxDir != "" {
+		store, err := inbox.Open(cfg.Storage.InboxDir)
+		if err != nil {
+			log.Error("inbox unavailable, device-to-device disabled", "dir", cfg.Storage.InboxDir, "err", err)
+		} else {
+			resolver := inboxResolver(cfg, log)
+			if resolver == nil {
+				log.Error("inbox requires a device resolver (account URL + internal token); device-to-device disabled")
+			} else {
+				inboxHandler = inbox.NewHandler(api, store, resolver, cfg.Limits.InboxTTL, cfg.Limits.InboxMaxFile, cfg.Limits.InboxMaxPending, log)
+				log.Info("device-to-device inbox enabled", "dir", cfg.Storage.InboxDir, "ttl", cfg.Limits.InboxTTL, "max_file", cfg.Limits.InboxMaxFile)
+			}
+		}
+	}
 	mux.Handle("/v1/", auth.Middleware(v, api))
 
 	// Internal API for the account website (names management). Mounted
@@ -122,6 +140,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		log:      log,
 		registry: registry,
 		reporter: reporter,
+		inbox:    inboxHandler,
 		srv: &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 10 * time.Second,
@@ -150,6 +169,23 @@ func domainSource(cfg *config.Config, log *slog.Logger) domains.Source {
 		token = cfg.Internal.Token
 	}
 	return domains.NewWebSource(cfg.Domains.URL, token, cfg.Domains.CacheTTL)
+}
+
+// inboxResolver builds the device ownership lookup for the inbox, or nil
+// when the deployment cannot resolve devices (token mode without an
+// account server). The account URL defaults to the introspection base.
+func inboxResolver(cfg *config.Config, log *slog.Logger) inbox.Resolver {
+	if cfg.Auth.Mode != "oauth" {
+		return nil
+	}
+	base := cfg.Inbox.AccountURL
+	if base == "" {
+		base = strings.TrimSuffix(cfg.Auth.IntrospectURL, "/oauth/introspect")
+	}
+	if base == "" || cfg.Internal.Token == "" {
+		return nil
+	}
+	return inbox.NewWebResolver(base, cfg.Internal.Token, 60*time.Second)
 }
 
 // nameStore opens the reservation store: the configured JSON file when
@@ -265,6 +301,9 @@ func (s *Server) startCleanup(ctx context.Context) func() {
 			case <-ticker.C:
 				for _, name := range s.registry.Cleanup() {
 					s.log.Info("session expired", "name", name)
+				}
+				if s.inbox != nil {
+					s.inbox.Reap()
 				}
 			}
 		}

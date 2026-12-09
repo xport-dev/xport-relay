@@ -23,6 +23,11 @@ type Claims struct {
 	Plan      string
 	Scopes    []string
 	FixedName string
+	// DeviceID and DeviceName identify the CLI/app installation when the
+	// token is bound to a device (device-to-device inbox). Zero for
+	// anonymous and unattached tokens.
+	DeviceID   int64
+	DeviceName string
 	// Branding carries the account's white-label values for share
 	// pages. It is nil for anonymous, free-tier and token-mode clients.
 	Branding *Branding

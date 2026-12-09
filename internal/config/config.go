@@ -34,6 +34,10 @@ type Config struct {
 	// Report controls session reporting to the account server
 	// (dashboard share overview/history). Disabled with an empty URL.
 	Report ReportConfig `mapstructure:"report"`
+	// Inbox configures the device-to-device store-and-forward inbox.
+	// Enabled when storage.inbox_dir is set; AccountURL is the account
+	// server the device ownership lookups call.
+	Inbox InboxConfig `mapstructure:"inbox"`
 	// Security controls response hardening on the public data plane.
 	Security SecurityConfig `mapstructure:"security"`
 }
@@ -52,6 +56,14 @@ type SecurityConfig struct {
 	// ["xport.sh", "xport.free", "xport.host"]. BYOD custom domains
 	// never match and are never touched.
 	SharedSuffixes []string `mapstructure:"shared_suffixes"`
+}
+
+// InboxConfig controls the device-to-device store-and-forward inbox.
+type InboxConfig struct {
+	// AccountURL is the account server base the device resolver calls
+	// (/internal/devices/{id}). Empty derives the base from
+	// auth.introspect_url.
+	AccountURL string `mapstructure:"account_url"`
 }
 
 // ReportConfig controls session reporting. The reporter diffs the live
@@ -158,6 +170,10 @@ type StorageConfig struct {
 	// NamesFile is the JSON file holding reserved names. Empty keeps
 	// reservations in memory only (lost on restart).
 	NamesFile string `mapstructure:"names_file"`
+	// InboxDir is the directory holding the device-to-device inbox
+	// (metadata JSON plus encrypted blob files). Empty disables the
+	// inbox endpoints.
+	InboxDir string `mapstructure:"inbox_dir"`
 }
 
 // LoggingConfig controls log output.
@@ -201,6 +217,14 @@ type LimitsConfig struct {
 	MaxSessionsPro int `mapstructure:"max_sessions_pro"`
 	// CleanupInterval is how often expired sessions are reaped.
 	CleanupInterval time.Duration `mapstructure:"cleanup_interval"`
+	// InboxTTL is how long an undelivered inbox entry lives before it
+	// and its blob are reaped. The default is 24 hours.
+	InboxTTL time.Duration `mapstructure:"inbox_ttl"`
+	// InboxMaxFile caps a single inbox upload's declared size.
+	InboxMaxFile int64 `mapstructure:"inbox_max_file"`
+	// InboxMaxPending caps undelivered entries per receiving device.
+	// Values <= 0 mean unlimited.
+	InboxMaxPending int `mapstructure:"inbox_max_pending"`
 }
 
 // Default returns the built-in configuration.
@@ -226,6 +250,9 @@ func Default() *Config {
 			AnonMaxSessionTTL:       4 * time.Hour,
 			EnterpriseMaxSessionTTL: 8760 * time.Hour, // 365 days
 			CleanupInterval:         time.Minute,
+			InboxTTL:                24 * time.Hour,
+			InboxMaxFile:            1 << 30, // 1 GiB
+			InboxMaxPending:         10,
 		},
 		TCP: TCPConfig{
 			Enabled:    false,
@@ -301,15 +328,20 @@ func viperFor() *viper.Viper {
 	v.SetDefault("names.free_limit", d.Names.FreeLimit)
 	v.SetDefault("names.pro_limit", d.Names.ProLimit)
 	v.SetDefault("storage.names_file", d.Storage.NamesFile)
+	v.SetDefault("storage.inbox_dir", d.Storage.InboxDir)
 	v.SetDefault("limits.session_ttl", d.Limits.SessionTTL)
 	v.SetDefault("limits.max_session_ttl", d.Limits.MaxSessionTTL)
 	v.SetDefault("limits.cleanup_interval", d.Limits.CleanupInterval)
+	v.SetDefault("limits.inbox_ttl", d.Limits.InboxTTL)
+	v.SetDefault("limits.inbox_max_file", d.Limits.InboxMaxFile)
+	v.SetDefault("limits.inbox_max_pending", d.Limits.InboxMaxPending)
 	v.SetDefault("tcp.enabled", d.TCP.Enabled)
 	v.SetDefault("tcp.host", d.TCP.Host)
 	v.SetDefault("tcp.port_min", d.TCP.PortMin)
 	v.SetDefault("tcp.port_max", d.TCP.PortMax)
 	v.SetDefault("tcp.public_host", d.TCP.PublicHost)
 	v.SetDefault("report.url", d.Report.URL)
+	v.SetDefault("inbox.account_url", d.Inbox.AccountURL)
 	v.SetDefault("report.token", d.Report.Token)
 	v.SetDefault("report.interval", d.Report.Interval)
 	v.SetDefault("report.flush_every", d.Report.FlushEvery)
