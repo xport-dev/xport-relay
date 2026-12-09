@@ -177,7 +177,7 @@ func (s *FileStore) Close() error { return nil }
 // persistLocked writes the full set atomically (temp file + rename).
 // Callers must hold the lock.
 func (s *FileStore) persistLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o750); err != nil {
 		return fmt.Errorf("creating names dir: %w", err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".names-*.tmp")
