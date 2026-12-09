@@ -92,6 +92,20 @@ func (s *Store) ListFor(device int64, now time.Time) []Entry {
 	return out
 }
 
+// ListForUser returns pending entries across all of a user's devices
+// (the account dashboard's cross-device inbox view).
+func (s *Store) ListForUser(userID int64, now time.Time) []Entry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Entry
+	for _, e := range s.entries {
+		if e.UserID == userID && now.Before(e.ExpiresAt) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // PendingCount counts undelivered entries for a device (expiry-aware).
 func (s *Store) PendingCount(device int64, now time.Time) int {
 	return len(s.ListFor(device, now))

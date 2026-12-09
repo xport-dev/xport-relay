@@ -107,6 +107,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	api := http.NewServeMux()
 	api.Handle("/v1/control", control.New(registry, cfg.Limits.SessionTTL, cfg.Limits.MaxSessionTTL, cfg.Limits.FreeMaxSessionTTL, cfg.Limits.AnonMaxSessionTTL, cfg.Limits.EnterpriseMaxSessionTTL, cfg.Server.PublicBase, cfg.Server.FreeBase, policy, domainsSource, tcpMgr, control.SessionLimits{Anon: cfg.Limits.MaxSessionsAnon, Free: cfg.Limits.MaxSessionsFree, Pro: cfg.Limits.MaxSessionsPro}, log))
 	api.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	var inboxStore *inbox.Store
 	var inboxHandler *inbox.Handler
 	if cfg.Storage.InboxDir != "" {
 		store, err := inbox.Open(cfg.Storage.InboxDir)
@@ -117,6 +118,7 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 			if resolver == nil {
 				log.Error("inbox requires a device resolver (account URL + internal token); device-to-device disabled")
 			} else {
+				inboxStore = store
 				inboxHandler = inbox.NewHandler(api, store, resolver, cfg.Limits.InboxTTL, cfg.Limits.InboxMaxFile, cfg.Limits.InboxMaxPending, log)
 				log.Info("device-to-device inbox enabled", "dir", cfg.Storage.InboxDir, "ttl", cfg.Limits.InboxTTL, "max_file", cfg.Limits.InboxMaxFile)
 			}
@@ -127,7 +129,9 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 	// Internal API for the account website (names management). Mounted
 	// only when the shared token is configured; unreachable otherwise.
 	if cfg.Internal.Token != "" {
-		mux.Handle("/internal/v1/", http.StripPrefix("/internal/v1", admin.New(store, policy.Blocked, cfg.Internal.Token, registry.ClaimedDomains)))
+		adminHandler := admin.New(store, policy.Blocked, cfg.Internal.Token, registry.ClaimedDomains)
+		adminHandler.SetInbox(inboxStore)
+		mux.Handle("/internal/v1/", http.StripPrefix("/internal/v1", adminHandler))
 	} else {
 		log.Info("internal API disabled (internal.token not set)")
 	}

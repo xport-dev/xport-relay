@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"time"
+
+	"xport.dev/relay/internal/inbox"
 	"xport.dev/relay/internal/names"
 )
 
@@ -127,5 +130,56 @@ func TestNamesAreCaseSensitiveOnTheWire(t *testing.T) {
 	resp := do(t, "DELETE", srv.URL+"/names/DEMO?user_id=1", "secret-token")
 	if resp.StatusCode != http.StatusNotFound || !strings.Contains(resp.Header.Get("Content-Type"), "json") {
 		t.Fatalf("status %d", resp.StatusCode)
+	}
+}
+
+func TestInboxListScopesToUser(t *testing.T) {
+	store, err := inbox.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	mustAdd := func(e inbox.Entry) {
+		t.Helper()
+		if err := store.Add(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustAdd(inbox.Entry{ID: "a", UserID: 7, ToDevice: 3, FromName: "MacBook", Name: "f.zip", Size: 10, CreatedAt: now, ExpiresAt: now.Add(time.Hour)})
+	mustAdd(inbox.Entry{ID: "b", UserID: 8, ToDevice: 9, FromName: "Other", Name: "g.zip", Size: 20, CreatedAt: now, ExpiresAt: now.Add(time.Hour)})
+	mustAdd(inbox.Entry{ID: "c", UserID: 7, ToDevice: 4, FromName: "MacBook", Name: "h.zip", Size: 30, CreatedAt: now, ExpiresAt: now.Add(-time.Minute)}) // expired
+
+	// Attach the inbox store to the running handler via a fresh server.
+	h := New(names.NewMemStore(), names.BlockedSet(nil), "secret-token", nil)
+	h.SetInbox(store)
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+
+	resp := do(t, "GET", ts.URL+"/inbox?user_id=7", "secret-token")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var out struct {
+		Entries []struct {
+			ID       string `json:"id"`
+			ToDevice int64  `json:"to_device"`
+		} `json:"entries"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Entries) != 1 || out.Entries[0].ID != "a" {
+		t.Fatalf("entries = %+v (want only the live user-7 entry)", out.Entries)
+	}
+
+	if resp := do(t, "GET", ts.URL+"/inbox", "secret-token"); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing user_id: status = %d", resp.StatusCode)
+	}
+}
+
+func TestInboxListDisabledWithoutStore(t *testing.T) {
+	srv, _ := newTestAdmin(t)
+	if resp := do(t, "GET", srv.URL+"/inbox?user_id=1", "secret-token"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
 }

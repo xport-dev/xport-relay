@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"time"
 
+	"xport.dev/relay/internal/inbox"
 	"xport.dev/relay/internal/names"
 	"xport.dev/relay/internal/session"
 )
@@ -18,6 +20,7 @@ import (
 // Handler serves the internal names API.
 type Handler struct {
 	store   names.Store
+	inbox   *inbox.Store // nil when device-to-device is disabled
 	blocked map[string]bool
 	token   string
 	claims  func() []string
@@ -33,6 +36,10 @@ func New(store names.Store, blocked map[string]bool, token string, claims func()
 	return &Handler{store: store, blocked: blocked, token: token, claims: claims}
 }
 
+// SetInbox attaches the device-to-device inbox store so the account
+// dashboard can list a user's pending deliveries.
+func (h *Handler) SetInbox(s *inbox.Store) { h.inbox = s }
+
 // ServeHTTP authenticates and dispatches the internal API.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.authorized(r) {
@@ -46,7 +53,41 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	mux.HandleFunc("GET /names/check", h.check)
 	mux.HandleFunc("DELETE /names/{name}", h.release)
 	mux.HandleFunc("GET /claims", h.claimsList)
+	mux.HandleFunc("GET /inbox", h.inboxList)
 	mux.ServeHTTP(w, r)
+}
+
+// inboxList returns the pending device-to-device entries for one user
+// (?user_id=) so the account dashboard can show the cross-device inbox.
+func (h *Handler) inboxList(w http.ResponseWriter, r *http.Request) {
+	if h.inbox == nil {
+		errJSON(w, http.StatusNotFound, "inbox disabled")
+		return
+	}
+	userID, err := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+	if err != nil || userID <= 0 {
+		errJSON(w, http.StatusBadRequest, "user_id required")
+		return
+	}
+	type view struct {
+		ID         string    `json:"id"`
+		ToDevice   int64     `json:"to_device"`
+		FromName   string    `json:"from_name"`
+		Name       string    `json:"name"`
+		Size       int64     `json:"size"`
+		CreatedAt  time.Time `json:"created_at"`
+		ExpiresAt  time.Time `json:"expires_at"`
+	}
+	entries := h.inbox.ListForUser(userID, time.Now())
+	out := make([]view, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, view{
+			ID: e.ID, ToDevice: e.ToDevice, FromName: e.FromName,
+			Name: e.Name, Size: e.Size, CreatedAt: e.CreatedAt, ExpiresAt: e.ExpiresAt,
+		})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"entries": out})
 }
 
 // claimsList exposes the live session domains so the account server's
