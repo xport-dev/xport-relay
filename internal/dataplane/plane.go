@@ -27,35 +27,6 @@ import (
 // connection before giving up.
 const acquireTimeout = 10 * time.Second
 
-// dataPingInterval is how often the relay pings a standing data
-// connection; dataPingTimeout bounds one ping. Silently dead
-// connections (sleeping laptops, network changes) are reaped this way
-// instead of being handed to a public request as a corpse. The interval
-// bounds how long a corpse can poison the queue: a whole pool typically
-// dies at once (one network drop), so visitors would otherwise draw
-// dead connections for up to a full interval. Vars (not consts) so
-// tests can shorten them.
-var (
-	dataPingInterval = 10 * time.Second
-	dataPingTimeout  = 5 * time.Second
-)
-
-// standingConn wraps a queued data connection with the lifecycle hooks
-// the keepalive needs: the wrapper marks itself dead when a ping fails
-// (so the request path skips the corpse instead of writing into it) and
-// carries the cancel func that stops pinging once a request consumes
-// the connection — pinging a busy connection is wasted work.
-type standingConn struct {
-	session.DataConn
-	dead     atomic.Bool
-	stopPing context.CancelFunc
-}
-
-// Dead reports a connection the keepalive reaped while it stood in the
-// queue. Callers treat it exactly like a write-time failure
-// (errConnDead) and retry on a fresh connection.
-func (c *standingConn) Dead() bool { return c.dead.Load() }
-
 // errConnDead marks a data connection that died before the tunneled
 // request went out: the request was never delivered, so picking a fresh
 // standing connection and retrying is safe — but only for requests
@@ -138,45 +109,23 @@ func (p *Plane) DataHandler(w http.ResponseWriter, r *http.Request) {
 	// request context. The queue wait, however, is bounded: without a
 	// deadline a saturated session would park this handler forever.
 	streamCtx := context.WithoutCancel(r.Context())
-	pingCtx, stopPing := context.WithCancel(streamCtx)
 	stream := wsio.NewStream(streamCtx, conn)
-	standing := &standingConn{DataConn: stream, stopPing: stopPing}
-	go p.pingLoop(pingCtx, conn, standing)
 	queueCtx, cancel := context.WithTimeout(streamCtx, p.queueWait)
 	defer cancel()
-	if !sess.QueueData(queueCtx, standing) {
-		stopPing()
+	if !sess.QueueData(queueCtx, stream) {
 		conn.Close(websocket.StatusTryAgainLater, "session saturated or gone")
 		return
 	}
 	p.log.Debug("data connection queued", "name", name)
 	// The connection is owned by the consumer from here on; do not close.
-}
-
-// pingLoop keeps a standing data connection honest: a failed ping means
-// the client side is gone without a clean close (sleep, network
-// change), so the connection is marked dead and closed — the request
-// path draws it as a corpse no more, and the client supervisor replaces
-// it on its own reconnect schedule.
-func (p *Plane) pingLoop(ctx context.Context, conn *websocket.Conn, standing *standingConn) {
-	ticker := time.NewTicker(dataPingInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			pingCtx, cancel := context.WithTimeout(ctx, dataPingTimeout)
-			err := conn.Ping(pingCtx)
-			cancel()
-			if err != nil {
-				p.log.Info("data connection keepalive failed, reaping", "err", err)
-				standing.dead.Store(true)
-				conn.Close(websocket.StatusNormalClosure, "keepalive failed")
-				return
-			}
-		}
-	}
+	// There is deliberately no keepalive: coder/websocket only processes
+	// pongs while the application reads, and this queue never does — so
+	// pings would time out against live peers and constantly close good
+	// connections (the churn that poisoned the pool in the first place).
+	// Dead connections are detected where it matters: the write fails
+	// with errConnDead and the request is re-dispatched onto a fresh
+	// connection (see serve); the client renews its pool on a bounded
+	// schedule (standingRefresh) so corpses never linger for long.
 }
 
 // PublicHandler serves tunneled traffic. A custom domain (BYOD) is
@@ -217,7 +166,7 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 		return
 	}
 
-	err = p.dispatch(w, r, conn, sess)
+	err = serveRequest(w, r, conn, sess, p.sec)
 	for attempts := 1; errors.Is(err, errConnDead) && r.Body == http.NoBody && attempts < maxServeAttempts; attempts++ {
 		// The standing connection the relay picked had silently died
 		// (laptop sleep, network change) before the request reached it.
@@ -239,7 +188,7 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 		if err2 != nil {
 			break // err stays errConnDead → 502 below
 		}
-		err = p.dispatch(w, r, conn, sess)
+		err = serveRequest(w, r, conn, sess, p.sec)
 	}
 	if err != nil {
 		p.log.Warn("tunnel error", "name", name, "err", err)
@@ -247,23 +196,6 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 			renderBadGateway(w, r)
 		}
 	}
-}
-
-// dispatch hands one acquired data connection to serveRequest. A
-// connection the keepalive reaped while it stood in the queue is
-// skipped without touching the wire — the caller sees errConnDead and
-// retries on a fresh connection. Acquiring also retires the connection's
-// keepalive: the request path owns it from here on.
-func (p *Plane) dispatch(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session) error {
-	if sc, ok := conn.(*standingConn); ok {
-		if sc.stopPing != nil {
-			sc.stopPing()
-		}
-		if sc.Dead() {
-			return errConnDead
-		}
-	}
-	return serveRequest(w, r, conn, sess, p.sec)
 }
 
 // serveRequest forwards one request over conn and copies the response
