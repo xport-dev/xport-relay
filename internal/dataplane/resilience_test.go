@@ -108,6 +108,47 @@ func TestServeDrainsBatchOfDeadConnections(t *testing.T) {
 	}
 }
 
+// silentConn simulates the recycle race: a standing connection the
+// client is closing right now. The tunneled request is written
+// successfully (both directions of a WebSocket are independent), but
+// nobody answers — the close frame surfaces as a read error. No response
+// bytes started, so the relay must re-dispatch onto a fresh connection.
+type silentConn struct{ wrote bool }
+
+func (c *silentConn) Write(p []byte) (int, error) { c.wrote = true; return len(p), nil }
+func (c *silentConn) Read([]byte) (int, error)    { return 0, io.EOF }
+func (c *silentConn) Close() error                { return nil }
+
+func TestServeRetriesUnansweredConnection(t *testing.T) {
+	reg := session.NewRegistry()
+	sess, err := reg.Register("retry", "http://localhost:3000", "", time.Hour, time.Hour, 0, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sess.QueueData(context.Background(), &silentConn{}) {
+		t.Fatal("queueing silent conn failed")
+	}
+	plane := New(reg, nil)
+	mux := http.NewServeMux()
+	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
+	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	fakeClient(t, srv, "retry")
+
+	req, _ := http.NewRequest("GET", srv.URL+"/page", nil)
+	req.Host = "retry.xport.sh"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("status = %d, want 200 (unanswered conn must be retried)", resp.StatusCode)
+	}
+}
+
 // midBodyConn simulates a data connection that dies mid-upload: the
 // request headers and the first body chunk went out, then writes fail.
 // The visitor body is now partially consumed — re-dispatching the request

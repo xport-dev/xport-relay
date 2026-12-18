@@ -204,10 +204,11 @@ func (p *Plane) serve(name string, sess *session.Session, w http.ResponseWriter,
 // it reaches the client; Security hardening (cookie scoping) runs last
 // so policy- and backend-set cookies are both covered.
 //
-// Errors wrap errConnDead when the request never reached the client
-// (safe for the caller to retry on a fresh connection) and
-// errResponseStreamed when the reply already started (the caller must
-// not write an error page).
+// Errors wrap errConnDead whenever no response bytes have reached the
+// visitor yet (the request never reached the client, or the client
+// recycled the connection before answering — safe for the caller to
+// retry on a fresh connection) and errResponseStreamed when the reply
+// already started (the caller must not write an error page).
 func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn, sess *session.Session, sec Security) error {
 	defer conn.Close()
 
@@ -229,7 +230,12 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), r)
 	if err != nil {
-		return fmt.Errorf("client did not answer: %w", err)
+		// No response bytes started, so the caller can safely re-dispatch
+		// onto a fresh connection. This is the recycle race: the client
+		// renews its standing connections on a timer and the one we picked
+		// may already be closing — the write above succeeded into a socket
+		// nobody reads anymore and the close frame lands here.
+		return fmt.Errorf("client did not answer: %w: %v", errConnDead, err)
 	}
 	defer resp.Body.Close()
 
