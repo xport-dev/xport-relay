@@ -28,7 +28,7 @@ func newPlaneServer(t *testing.T, name string) (*httptest.Server, *session.Regis
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	return srv, reg
 }
@@ -41,7 +41,7 @@ func fakeClient(t *testing.T, srv *httptest.Server, name string) {
 	go func() {
 		for t.Context().Err() == nil {
 			url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
-			header := http.Header{"X-Session-Name": {name}}
+			header := dataHeader(t, srv, name)
 			conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
 			if err != nil {
 				return
@@ -163,7 +163,7 @@ func TestPasswordProtectedSession(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	defer srv.Close()
 
 	newReq := func(user, pass string) *http.Request {
@@ -228,3 +228,49 @@ func TestHostLabel(t *testing.T) {
 }
 
 // newDomainPlaneServer registers a session with a custom domain.
+
+// TestDataRequiresSessionToken guards against session hijacking: the
+// session name is public (it is the subdomain), so a data connection
+// that names a session without its data token must be refused.
+func TestDataRequiresSessionToken(t *testing.T) {
+	srv, _ := newPlaneServer(t, "victim")
+	for _, tok := range []string{"", "wrong-token"} {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/data", nil)
+		req.Header.Set("X-Session-Name", "victim")
+		if tok != "" {
+			req.Header.Set("X-Data-Token", tok)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("token %q: status = %d, want 403", tok, resp.StatusCode)
+		}
+	}
+}
+
+// TestInterimResponsesSkipped: the client relays a target's interim
+// 1xx lines verbatim (e.g. 100 Continue for curl -T). The relay must
+// deliver the final response, not an empty 200 built from the 100.
+func TestInterimResponsesSkipped(t *testing.T) {
+	srv := newSecPlaneServer(t, Security{}, "")
+	answerOnce(t, srv, "demo", "HTTP/1.1 100 Continue\r\n\r\n"+
+		"HTTP/1.1 103 Early Hints\r\nLink: </a.css>; rel=preload\r\n\r\n"+
+		"HTTP/1.1 201 Created\r\nContent-Length: 7\r\n\r\nstored!")
+	time.Sleep(100 * time.Millisecond) // let the data connection queue
+
+	req, _ := http.NewRequest(http.MethodPut, srv.URL+"/upload", strings.NewReader("payload"))
+	req.Host = "demo.xport.sh"
+	req.Header.Set("Expect", "100-continue")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusCreated || string(body) != "stored!" {
+		t.Errorf("got %d %q, want 201 \"stored!\"", resp.StatusCode, body)
+	}
+}

@@ -78,8 +78,12 @@ func TestRegisterFlow(t *testing.T) {
 	if got.URL != "https://"+got.Name+".xport.sh" {
 		t.Errorf("url = %q", got.URL)
 	}
-	if _, ok := reg.Lookup(got.Name); !ok {
-		t.Error("session not in registry after register")
+	sess, ok := reg.Lookup(got.Name)
+	if !ok {
+		t.Fatal("session not in registry after register")
+	}
+	if got.DataToken == "" || got.DataToken != sess.DataToken {
+		t.Errorf("data_token = %q, want the session's data token", got.DataToken)
 	}
 }
 

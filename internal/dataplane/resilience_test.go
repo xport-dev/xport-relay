@@ -43,7 +43,7 @@ func retryServer(t *testing.T, deadFirst int) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	fakeClient(t, srv, "retry")
 	return srv
@@ -132,7 +132,7 @@ func TestServeRetriesUnansweredConnection(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	fakeClient(t, srv, "retry")
 
@@ -172,7 +172,7 @@ func (c *midBodyConn) Close() error             { return nil }
 func oneShotClient(t *testing.T, srv *httptest.Server, name string) {
 	t.Helper()
 	url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
-	header := http.Header{"X-Session-Name": {name}}
+	header := dataHeader(t, srv, name)
 	conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		t.Fatal(err)
@@ -196,7 +196,7 @@ func midBodyServer(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	oneShotClient(t, srv, "midbody")
 	return srv
@@ -248,7 +248,7 @@ func lonelyServer(t *testing.T) *httptest.Server {
 	plane := New(reg, nil)
 	mux := http.NewServeMux()
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	return srv
 }

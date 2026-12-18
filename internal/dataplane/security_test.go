@@ -50,7 +50,7 @@ func TestDataQueueWaitBounded(t *testing.T) {
 	// The oversubscribed connection must be turned away after
 	// queueWaitTimeout — previously it blocked forever (goroutine leak).
 	url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
-	header := http.Header{"X-Session-Name": {"demo"}}
+	header := dataHeader(t, srv, "demo")
 	conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +79,7 @@ func (fakeDataConn) Close() error                { return nil }
 func TestResponseHopByHopHeadersStripped(t *testing.T) {
 	srv, _ := newPlaneServer(t, "hop")
 	url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
-	header := http.Header{"X-Session-Name": {"hop"}}
+	header := dataHeader(t, srv, "hop")
 
 	// One-shot data connection answering with hop-by-hop headers mixed
 	// into an ordinary one.

@@ -25,7 +25,7 @@ func captureClient(t *testing.T, srv *httptest.Server, name string) {
 	go func() {
 		for t.Context().Err() == nil {
 			url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
-			header := http.Header{"X-Session-Name": {name}}
+			header := dataHeader(t, srv, name)
 			conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
 			if err != nil {
 				return

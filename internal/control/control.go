@@ -223,6 +223,9 @@ type registeredMsg struct {
 	// can render branded share pages. Absent for anonymous and
 	// token-mode clients (omitempty).
 	Branding *auth.Branding `json:"branding,omitempty"`
+	// DataToken is the per-session secret the client must send as
+	// X-Data-Token on every /v1/data connection.
+	DataToken string `json:"data_token"`
 }
 
 type errorMsg struct {
@@ -354,6 +357,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ExpiresAt: sess.ExpiresAt,
 		Plan:      plan,
 		Branding:  branding,
+		DataToken: sess.DataToken,
 	}); err != nil {
 		h.registry.Unregister(sess.Name)
 		return

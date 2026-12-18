@@ -5,6 +5,7 @@ package session
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"slices"
@@ -74,6 +75,14 @@ type Session struct {
 	// receive, paste, secret, …), sanitized to a short token by the
 	// control plane. Purely cosmetic, never routed on.
 	Kind string
+
+	// DataToken is a random per-session secret handed to the
+	// registering client in the "registered" reply. Data connections
+	// must present it (X-Data-Token): the session name is public (it is
+	// the subdomain), so without this binding any client could queue
+	// data connections on a foreign session and receive its visitors'
+	// requests. Immutable after Register.
+	DataToken string
 
 	// bytesOut/bytesIn count the relayed payload — response bytes
 	// delivered to visitors, request bytes received from them — for the
@@ -186,6 +195,7 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 		ExpiresAt: now.Add(ttl),
 		Domain:    domain,
 		Policy:    pol,
+		DataToken: rand.Text(),
 	}
 	s.initPending()
 	s.auth.initAuth()
@@ -194,6 +204,12 @@ func (r *Registry) Register(name, target, password string, ttl, defaultTTL time.
 		r.byDomain[domain] = s
 	}
 	return s, nil
+}
+
+// CheckDataToken reports, in constant time, whether tok is the
+// session's data-connection secret.
+func (s *Session) CheckDataToken(tok string) bool {
+	return tok != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(s.DataToken)) == 1
 }
 
 // normalizeDomain lowercases and trims a custom domain. Invalid values

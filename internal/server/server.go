@@ -148,10 +148,10 @@ func New(cfg *config.Config, log *slog.Logger) *Server {
 		srv: &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 10 * time.Second,
-			// ReadTimeout bounds slow clients on ordinary requests. The
-			// WebSocket endpoints are exempt: the connection is hijacked
-			// at upgrade, after which these deadlines no longer apply.
-			ReadTimeout: 60 * time.Second,
+			// ReadTimeout stays unset on purpose: it bounds reading the
+			// whole request body, which cut off visitor uploads (receive
+			// shares, inbox) on slow links after 60 s. Slow-header
+			// attacks are covered by ReadHeaderTimeout.
 			// IdleTimeout reaps keep-alive connections that go quiet.
 			IdleTimeout: 90 * time.Second,
 			// WriteTimeout stays unset on purpose: tunneled responses

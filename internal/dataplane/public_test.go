@@ -20,7 +20,7 @@ func newDomainPlaneServer(t *testing.T, domain string) (*httptest.Server, *sessi
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	return srv, reg
 }
@@ -86,7 +86,7 @@ func TestPublicHandlerPolicyDeniesBeforeTunneling(t *testing.T) {
 	plane := New(reg, nil)
 	mux := http.NewServeMux()
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 
 	req, _ := http.NewRequest("GET", srv.URL+"/admin/users", nil)

@@ -77,7 +77,7 @@ func newSecPlaneServer(t *testing.T, sec Security, domain string) *httptest.Serv
 	mux := http.NewServeMux()
 	mux.Handle("/v1/data", http.HandlerFunc(plane.DataHandler))
 	mux.Handle("/", http.HandlerFunc(plane.PublicHandler))
-	srv := httptest.NewServer(mux)
+	srv := newDataTestServer(mux, reg)
 	t.Cleanup(srv.Close)
 	return srv
 }
@@ -88,7 +88,7 @@ func answerOnce(t *testing.T, srv *httptest.Server, name, rawResponse string) {
 	t.Helper()
 	go func() {
 		url := "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/data"
-		header := http.Header{"X-Session-Name": {name}}
+		header := dataHeader(t, srv, name)
 		conn, _, err := websocket.Dial(t.Context(), url, &websocket.DialOptions{HTTPHeader: header})
 		if err != nil {
 			return

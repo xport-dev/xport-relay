@@ -92,6 +92,15 @@ func (p *Plane) DataHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"unknown or expired session"}`, http.StatusNotFound)
 		return
 	}
+	// The session name is public (it is the subdomain), so it cannot
+	// authorize anything by itself: only the client that registered the
+	// session knows its data token. Without this check anyone could
+	// queue connections on a foreign session and receive its visitors'
+	// requests (cookies, credentials, uploads).
+	if !sess.CheckDataToken(r.Header.Get("X-Data-Token")) {
+		http.Error(w, `{"error":"invalid data token for session"}`, http.StatusForbidden)
+		return
+	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		// The CLI opens a headerless WebSocket (no Origin), and in
@@ -228,7 +237,7 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 	if err := writeRequest(conn, r); err != nil {
 		return fmt.Errorf("%w: %v", errConnDead, err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), r)
+	resp, err := readFinalResponse(bufio.NewReader(conn), r)
 	if err != nil {
 		// No response bytes started, so the caller can safely re-dispatch
 		// onto a fresh connection. This is the recycle race: the client
@@ -257,6 +266,33 @@ func serveRequest(w http.ResponseWriter, r *http.Request, conn session.DataConn,
 		return fmt.Errorf("%w: %v", errResponseStreamed, err)
 	}
 	return nil
+}
+
+// maxInterimResponses bounds how many 1xx responses are skipped before
+// the final one, so a misbehaving target cannot keep a request busy
+// with an endless stream of interim responses.
+const maxInterimResponses = 16
+
+// readFinalResponse reads the target's response, skipping interim 1xx
+// responses (100 Continue, 102 Processing, 103 Early Hints). The client
+// relays those lines verbatim; taken as the final response they would
+// make the relay answer the visitor with an empty 1xx/200 and drop the
+// real status and body. The visitor side needs none of them: the
+// request body was already sent in full, and net/http answers a
+// visitor's Expect: 100-continue itself when the body is read.
+// 101 Switching Protocols is final and returned as is.
+func readFinalResponse(br *bufio.Reader, r *http.Request) (*http.Response, error) {
+	for range maxInterimResponses {
+		resp, err := http.ReadResponse(br, r)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode < 100 || resp.StatusCode >= 200 || resp.StatusCode == http.StatusSwitchingProtocols {
+			return resp, nil
+		}
+		resp.Body.Close()
+	}
+	return nil, fmt.Errorf("more than %d interim responses", maxInterimResponses)
 }
 
 // countingReadCloser wraps a visitor request body so its bytes count
